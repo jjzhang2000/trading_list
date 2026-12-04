@@ -505,6 +505,52 @@ def get_closed_position_codes(db_path: str = DB_PATH) -> List[str]:
         conn.close()
 
 
+def get_current_holding_entry(stock_code: str,
+                              db_path: str = DB_PATH) -> Optional[Tuple[str, float]]:
+    """
+    获取指定股票当前持仓区间的入场买入记录（买入日期, 买入价）。
+
+    按交易日期顺序累计净持仓数量，取最近一次由 <=0 变为 >0 的买入记录，
+    以正确应对「清仓后重新买入」的情况；当前净持仓<=0 或缺少买入价格时返回 None。
+
+    Args:
+        stock_code: 股票代码
+        db_path: 数据库路径
+
+    Returns:
+        (买入日期, 买入价)；无法确定时返回 None
+    """
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    try:
+        cursor.execute('''
+            SELECT trade_date, business_name, trade_price, trade_quantity
+            FROM trade_records
+            WHERE stock_code = ?
+              AND (business_name LIKE '证券买入%'
+                   OR business_name LIKE '证券卖出%'
+                   OR business_name = '红股入账')
+            ORDER BY trade_date, id
+        ''', (stock_code,))
+        rows = cursor.fetchall()
+    finally:
+        conn.close()
+
+    net = 0
+    entry = None
+    for trade_date, _business_name, trade_price, trade_quantity in rows:
+        prev_net = net
+        net += trade_quantity or 0
+        # 仅在买入使净持仓由非正转为正时，作为当前持仓区间的入场点
+        if prev_net <= 0 < net and trade_price is not None:
+            entry = (trade_date, float(trade_price))
+
+    # 当前净持仓必须为正，否则视为已平仓，不提供入场记录
+    if net <= 0:
+        return None
+    return entry
+
+
 def add_temp_sell_record(stock_code: str, trade_date: str, close_price: float,
                          quantities: List[tuple], db_path: str = DB_PATH) -> int:
     """

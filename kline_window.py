@@ -73,6 +73,17 @@ def get_kline_html() -> str:
             font-variant-numeric: tabular-nums;
             color: #9cdcfe;
         }
+        #atr-stop-value {
+            font-variant-numeric: tabular-nums;
+            color: #ffffff;
+        }
+        .vegas-toggle.disabled {
+            color: #666666;
+            cursor: default;
+        }
+        .vegas-toggle.disabled input {
+            cursor: default;
+        }
         #chart-container {
             flex: 1;
             position: relative;
@@ -109,6 +120,10 @@ def get_kline_html() -> str:
             <label class="vegas-toggle">
                 <input type="checkbox" id="ama-checkbox"> AMA
             </label>
+            <label class="vegas-toggle disabled" id="atr-stop-label">
+                <input type="checkbox" id="atr-stop-checkbox" disabled> ATRx3止损线
+                <span id="atr-stop-value"></span>
+            </label>
             <span class="vp-slope-display">VP Slope <span id="vp-slope-value"></span></span>
         </div>
     </div>
@@ -132,6 +147,8 @@ def get_kline_html() -> str:
         let currentBollingerData = null;
         let amaSeries = null;
         let currentAmaData = null;
+        let atrStopSeries = null;
+        let currentAtrStopData = null;
         let currentVpSlopeData = null;
         let uiState = { vegas: false, bollinger: false, ama: false, visibleFrom: null, visibleTo: null };
         let rangeSaveTimer = null;
@@ -421,6 +438,36 @@ def get_kline_html() -> str:
             }
         }
         
+        function updateAtrStopSeries() {
+            if (!chart) return;
+            const checkbox = document.getElementById('atr-stop-checkbox');
+            const checked = checkbox.checked;
+
+            if (checked && currentAtrStopData && currentAtrStopData.dates) {
+                if (!atrStopSeries) {
+                    atrStopSeries = chart.addSeries(LightweightCharts.LineSeries, {
+                        color: '#ffffff',
+                        lineWidth: 2,
+                        priceLineVisible: false,
+                        lastValueVisible: false,
+                        crosshairMarkerVisible: false,
+                    });
+                }
+                const data = [];
+                for (let i = 0; i < currentAtrStopData.dates.length; i++) {
+                    if (currentAtrStopData.stops[i] != null) {
+                        data.push({
+                            time: currentAtrStopData.dates[i],
+                            value: currentAtrStopData.stops[i],
+                        });
+                    }
+                }
+                atrStopSeries.setData(data);
+            } else {
+                if (atrStopSeries) atrStopSeries.setData([]);
+            }
+        }
+        
         function timeToKey(time) {
             if (typeof time === 'string') return time;
             if (time && time.year !== undefined) {
@@ -654,6 +701,26 @@ def get_kline_html() -> str:
                         }
                     }
                 }
+                
+                // 加载持仓 ATRx3 止损信息（仅持仓股可用，口径与持仓tab加粗一致）
+                const atrInfo = await window.pywebview.api.get_atr_stop_info(stockCode);
+                const atrCb = document.getElementById('atr-stop-checkbox');
+                const atrLabel = document.getElementById('atr-stop-label');
+                const atrValue = document.getElementById('atr-stop-value');
+                if (atrInfo && atrInfo.available) {
+                    currentAtrStopData = atrInfo;
+                    atrCb.disabled = false;
+                    atrLabel.classList.remove('disabled');
+                    atrValue.textContent = atrInfo.latest_stop != null
+                        ? atrInfo.latest_stop.toFixed(2) : '';
+                } else {
+                    currentAtrStopData = null;
+                    atrCb.checked = false;
+                    atrCb.disabled = true;
+                    atrLabel.classList.add('disabled');
+                    atrValue.textContent = '';
+                }
+                updateAtrStopSeries();
             } catch (e) {
                 console.error('显示股票失败:', e);
             }
@@ -695,6 +762,10 @@ def get_kline_html() -> str:
         document.getElementById('ama-checkbox').addEventListener('change', () => {
             updateAmaSeries();
             saveUiState();
+        });
+        // ATRx3止损线复选框切换事件（仅持仓股可用，不持久化选中状态）
+        document.getElementById('atr-stop-checkbox').addEventListener('change', () => {
+            updateAtrStopSeries();
         });
     </script>
 </body>
@@ -769,6 +840,26 @@ class KLineAPI:
             })
         
         return result
+
+    def get_atr_stop_info(self, stock_code: str) -> Dict:
+        """
+        获取当前持仓股的 ATR(14)×3 移动止损信息。
+
+        与持仓 tab 止损加粗共用 tech.atr_stop，保证口径完全一致。
+
+        Args:
+            stock_code: 股票代码
+
+        Returns:
+            可用时包含 available=True 及止损线序列、最新止损价、是否跌破；
+            非持仓股、无买入记录或数据不足时返回 {'available': False}
+        """
+        try:
+            from tech import atr_stop
+            return atr_stop.get_holding_stop_info(stock_code)
+        except Exception as e:
+            logger.warning(f"获取 {stock_code} ATR止损信息失败: {e}")
+            return {'available': False}
 
 
 class KLineWindow:

@@ -25,6 +25,12 @@ logger = get_logger(__name__)
 OUTPUT_DIR = r'.'
 DB_PATH = os.path.join(OUTPUT_DIR, 'data', 'stock_data.db')
 YEARS = 5
+# 额外纳入的指数（指数为点位口径、无前复权处理）
+INDEX_LIST = [
+    ('000001', '上证指数'),
+    ('000300', '沪深300'),
+]
+INDEX_CODES = {c for c, _ in INDEX_LIST}
 
 
 class RealAdjustFactorFetcher:
@@ -124,8 +130,8 @@ class RealAdjustFactorFetcher:
                         datalen: int = 1825) -> Optional[pd.DataFrame]:
         """从新浪财经获取前复权价格"""
         try:
-            # ETF不需要前复权处理（极少分红拆股）
-            if stock_code.startswith('5'):
+            # ETF与指数不需要前复权处理（指数为点位口径，无复权）
+            if stock_code.startswith('5') or stock_code in INDEX_CODES:
                 factor_dict = None
             else:
                 factor_dict = self.fetch_adjust_factor_from_sina(stock_code)
@@ -641,6 +647,22 @@ def get_sh_a_stock_list():
     return []
 
 
+def get_all_symbols():
+    """获取上证A股+ETF列表，并追加择时基准指数（000001/000300）。
+
+    指数（000001 上证综指、000300 沪深300）不在 sh_a 节点返回结果里，
+    需显式追加，供每日策略的牛熊择时基准使用。CLI 与 GUI 提取共用此入口。
+    """
+    stock_codes = get_sh_a_stock_list()
+    existing = {c for c, _ in stock_codes}
+    for code, name in INDEX_LIST:
+        if code not in existing:
+            stock_codes.append((code, name))
+            logger.info(f"追加指数: {code} {name}")
+    stock_codes.sort(key=lambda x: x[0])
+    return stock_codes
+
+
 def main():
     """主函数"""
     import argparse
@@ -663,7 +685,8 @@ def main():
     logger.info("开始获取前复权价格数据...")
     
     logger.info("获取上证A股股票列表...")
-    stock_codes = get_sh_a_stock_list()
+    stock_codes = get_all_symbols()
+
     total = len(stock_codes)
     
     if total == 0:

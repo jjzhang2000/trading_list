@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>上证A股趋势策略研究归档报告</title>
+<style>
+  :root {
+    --red: #d64541;      /* 涨 / 盈利 */
+    --green: #1e9e5a;    /* 跌 / 亏损 */
+    --accent: #2563eb;   /* 选定 / 强调 */
+    --ink: #1f2937;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --bg: #f7f8fa;
+    --card: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 32px 24px 64px; }
+  header.hero {
+    background: linear-gradient(135deg, #1f2937 0%, #374151 60%, #4b5563 100%);
+    color: #fff; border-radius: 14px; padding: 34px 36px; margin-bottom: 28px;
+  }
+  header.hero h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: .5px; }
+  header.hero .sub { color: #d1d5db; font-size: 14px; }
+  header.hero .meta { margin-top: 14px; font-size: 13px; color: #9ca3af; }
+  h2 {
+    font-size: 20px; margin: 44px 0 6px; padding-left: 12px;
+    border-left: 4px solid var(--accent);
+  }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 8px 0; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 20px 22px; margin: 14px 0;
+  }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .stat {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; text-align: center;
+  }
+  .stat .k { font-size: 13px; color: var(--muted); }
+  .stat .v { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .pos { color: var(--red); }
+  .neg { color: var(--green); }
+  .accent { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { background: #f1f5f9; font-weight: 600; color: #374151; }
+  tr.hl td { background: #eff6ff; font-weight: 600; }
+  .up { color: var(--red); font-weight: 600; }
+  .down { color: var(--green); font-weight: 600; }
+  .pill {
+    display: inline-block; padding: 2px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600;
+  }
+  .pill.bull { background: #fdecea; color: var(--red); }
+  .pill.bear { background: #e7f6ee; color: var(--green); }
+  .tag { font-size: 12px; color: var(--muted); }
+  .strat {
+    background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px;
+    padding: 18px 22px; margin: 14px 0;
+  }
+  .strat ul { margin: 8px 0 0; padding-left: 20px; }
+  .chart { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0; }
+  .chart h3 { margin: 0 0 4px; }
+  .chart .cap { color: var(--muted); font-size: 13px; }
+  svg { width: 100%; height: auto; display: block; }
+  code {
+    background: #f1f5f9; border: 1px solid var(--line); border-radius: 5px;
+    padding: 1px 6px; font-family: "SFMono-Regular", Consolas, "Courier New", monospace; font-size: 13px;
+  }
+  pre {
+    background: #111827; color: #e5e7eb; border-radius: 8px; padding: 14px 16px;
+    overflow-x: auto; font-size: 13px; line-height: 1.6;
+  }
+  .note { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 16px; margin: 12px 0; font-size: 14px; }
+  .callout { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 12px 16px; margin: 12px 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <h1>上证A股趋势策略研究归档报告</h1>
+    <div class="sub">从「历史交易得失诊断」到「可每日运行的趋势 + 择时 + 反追涨策略」的完整回溯</div>
+    <div class="meta">归档日期 2026-11-01 &nbsp;|&nbsp; 数据范围 2017-08-09 ~ 2026-10-30 &nbsp;|&nbsp; 标的：上证A股（60 开头）1702 只 &nbsp;|&nbsp; 基准：沪深300（510300）</div>
+  </header>
+
+  <h2>0. 执行摘要</h2>
+  <div class="cards">
+    <div class="stat"><div class="k">根本问题</div><div class="v neg">追涨尾段</div></div>
+    <div class="stat"><div class="k">历史实际盈亏</div><div class="v neg">-52,735 元</div></div>
+    <div class="stat"><div class="k">提前 5 天买入</div><div class="v pos">+56.0 万</div></div>
+    <div class="stat"><div class="k">最优入场窗口</div><div class="v">转牛后 1~5 天</div></div>
+    <div class="stat"><div class="k">选定出场</div><div class="v accent">ATR×3</div></div>
+    <div class="stat"><div class="k">择时依据</div><div class="v accent">沪深300 &gt; SMA200</div></div>
+  </div>
+
+  <p>研究结论一句话：<strong>选股没问题，问题出在「进场太晚 + 盘中追高」</strong>。历史 390 笔平仓整体胜率 36.2%、合计亏损 5.27 万元；若把每一笔买入整体提前 5 个交易日，收益即转正为 <span class="up">+56 万</span>。据此，最终策略用「乖离率 ≤ 3%」做<strong>反追涨入场过滤</strong>，用「沪深300 是否站上 200 日均线」做<strong>牛熊择时</strong>，用「ATR(14)×3 移动止损」做<strong>让利润奔跑的出场</strong>。</p>
+
+  <div class="note"><strong>策略 alpha 的重要提醒（务必理解）</strong>：完整回测显示，该策略单笔平均收益仅 +1.7%、中位 -2.7%，<strong>未计交易成本前 alpha 很薄</strong>；且收益几乎全部来自牛市（+1.8%），熊市基本不赚（-0.3%）。这是一个「择时优先、反追涨护盘」型策略，不是高胜率抓牛股的策略。</div>
+
+  <h2>1. 最终策略定义（已固化为脚本）</h2>
+  <div class="strat">
+    <strong>市场过滤（择时）</strong>：
+    <ul>
+      <li>沪深300（510300）收盘 &ge; 其 200 日简单均线（SMA200）→ <span class="pill bull">牛市</span>，允许开仓；</li>
+      <li>否则 → <span class="pill bear">熊市</span>，<strong>空仓，不开新仓</strong>。</li>
+    </ul>
+    <strong>入场（须同时满足，于当日收盘买入）</strong>：
+    <ul>
+      <li>① 五指标合力：SuperTrend / Vegas / BollingerBand(带宽&gt;10%) / OCC / VP Slope(长期斜率&gt;0) 全部看多；</li>
+      <li>② Vegas 连续牛势（多头排列）<strong>&ge; 10 个交易日</strong>；</li>
+      <li>③ 乖离率 close/MA20 − 1 <strong>&le; 3%</strong>（反追涨过滤）。</li>
+    </ul>
+    <strong>出场</strong>：ATR(14)×3 移动止损 —— 持有期最高价每创新高即上移止损线「最高价 − 3×ATR」，收盘跌破当日卖出。
+  </div>
+  <p class="tag">注：连续牛势阈值采用 <code>&ge; 10 日</code>（即「转牛后第 10 天及以后」），与最终回测口径一致；「&gt;10 天」与「&ge;10 天」在此数据下无实质差异。</p>
+
+  <h2>2. 研究起点：历史交易流水诊断</h2>
+  <p>用 FIFO 将同一账户的证券买入与卖出配对成轮次，结合前复权日线量化每笔买入的「追涨程度」，并对比其与收益的关系。</p>
+  <div class="card">
+    <table>
+      <tr><th>指标</th><th style="text-align:right">数值</th></tr>
+      <tr><td>买入→卖出 平仓轮次（可计收益）</td><td>390 笔</td></tr>
+      <tr><td>整体胜率</td><td>36.2%</td></tr>
+      <tr><td>已实现总盈亏</td><td class="down">-52,735 元</td></tr>
+      <tr><td>买入前 20 日涨幅 &ge; 40%（最大追涨档）合计盈亏</td><td class="down">约 -16.7 万</td></tr>
+      <tr><td>追涨程度 与 持有收益 相关性</td><td class="down">负相关（越追涨，后续越差）</td></tr>
+    </table>
+  </div>
+  <div class="callout"><strong>关键病灶</strong>：亏损高度集中在「买入前已大涨 40%+」的追涨尾段，即典型的「追到了主升浪的末端」。</div>
+
+  <h2>3. What-if：如果提前买入</h2>
+  <p>把所有交易整体平移（提前 N 个交易日买入），验证「选股能力」与「择时能力」孰强孰弱。</p>
+  <div class="chart">
+    <h3>提前买入对总盈亏的影响（万元）</h3>
+    <div class="cap">红线为盈利、绿线为亏损；所有价格按收盘价口径计算</div>
+    <svg viewBox="0 0 680 200" role="img" aria-label="提前买入盈亏对比">
+      <line x1="210" y1="20" x2="210" y2="180" stroke="#9ca3af" stroke-width="1.5"/>
+      <line x1="210" y1="180" x2="670" y2="180" stroke="#9ca3af" stroke-width="1.5"/>
+      <!-- 实际 -5.27 -->
+      <rect x="168" y="42" width="42" height="26" fill="#1e9e5a"/>
+      <text x="160" y="60" font-size="12" fill="#1e9e5a" text-anchor="end" font-weight="600">-5.27</text>
+      <!-- 提前1天 +20.8 -->
+      <rect x="210" y="92" width="166" height="26" fill="#d64541"/>
+      <text x="384" y="110" font-size="12" fill="#d64541" font-weight="600">+20.8</text>
+      <!-- 提前5天 +56 -->
+      <rect x="210" y="142" width="448" height="26" fill="#d64541"/>
+      <text x="666" y="160" font-size="12" fill="#d64541" font-weight="600">+56.0</text>
+      <text x="10" y="60" font-size="13" fill="#1f2937">实际</text>
+      <text x="10" y="110" font-size="13" fill="#1f2937">提前 1 天</text>
+      <text x="10" y="160" font-size="13" fill="#1f2937">提前 5 天</text>
+      <text x="440" y="196" font-size="12" fill="#6b7280">万元（总盈亏）</text>
+    </svg>
+  </div>
+  <p>结论文案：<strong>选股没问题，坏在择时</strong>。同样的股票池，仅把买入整体提前 1 天，就由亏 5.2 万变为盈 20.8 万；提前 5 天直接 <span class="up">+56 万</span>。说明历史亏损来自「进场系统性偏晚 + 盘中追高」。</p>
+
+  <h2>4. 入场时机：Vegas 转牛后第几天</h2>
+  <div class="card">
+    <table>
+      <tr><th>分组</th><th style="text-align:right">盈利单平均</th><th style="text-align:right">亏损单平均</th></tr>
+      <tr><td>盈利单 / 亏损单（Vegas 转牛后买入间隔）</td><td class="up">10.9 天</td><td class="down">13.8 天</td></tr>
+    </table>
+  </div>
+  <p>盈利单平均在第 10.9 天买入、亏损单平均在第 13.8 天买入——<strong>买得越晚，越容易买在趋势末端</strong>。最佳窗口为转牛后 <strong>1~5 天</strong>，10 天之后边际收益快速衰减，30 天后宜整体回避。</p>
+
+  <h2>5. 出场方式对比（同一入场）</h2>
+  <p>入场固定为「五指标合力 + 连续牛势≥15日 + 乖离≤3%」，横向对比四种出场。</p>
+  <div class="card">
+    <table>
+      <tr><th>出场方式</th><th style="text-align:right">交易笔数</th><th style="text-align:right">胜率</th><th style="text-align:right">平均收益</th><th style="text-align:right">中位收益</th></tr>
+      <tr><td>MA20（跌破20日线次日卖）</td><td>1119</td><td>32.1%</td><td class="up">+0.3%</td><td class="down">-1.5%</td></tr>
+      <tr><td>AMA（自适应均线）</td><td>1155</td><td>33.3%</td><td class="up">+0.2%</td><td class="down">-1.3%</td></tr>
+      <tr class="hl"><td>ATR×3（移动止损）</td><td>1078</td><td>34.3%</td><td class="up">+0.9%</td><td class="down">-2.9%</td></tr>
+      <tr><td>组合（AMA+ATR 取较高止损）</td><td>1174</td><td>24.3%</td><td class="up">+0.2%</td><td class="down">-1.3%</td></tr>
+    </table>
+  </div>
+  <p>结论：<strong>ATR×3 的期望收益最高（+0.9%）</strong>，虽胜率与中位回撤并非最优，但「让利润奔跑」带来右偏收益；AMA 回撤控制最佳（中位 -1.3%）；而「AMA+ATR 取较高止损」的组合反而最差（胜率崩到 24.3%），因为过紧的 AMA 把本该让 ATR 放长的单子在震荡中被震出。</p>
+
+  <h2>6. ATR 乘数标定</h2>
+  <div class="chart">
+    <h3>ATR(14) 不同乘数：平均收益 vs 中位收益</h3>
+    <div class="cap">红=平均收益、绿=中位收益；甜点区间为 ×2.5 ~ ×3</div>
+    <svg viewBox="0 0 520 260" role="img" aria-label="ATR乘数对比">
+      <!-- 网格与零线 -->
+      <line x1="60" y1="70" x2="500" y2="70" stroke="#9ca3af" stroke-width="1.5"/>
+      <line x1="60" y1="20" x2="60" y2="220" stroke="#9ca3af" stroke-width="1"/>
+      <line x1="60" y1="220" x2="500" y2="220" stroke="#9ca3af" stroke-width="1"/>
+      <!-- ×2 -->
+      <rect x="84" y="57" width="24" height="13" fill="#d64541"/>
+      <text x="96" y="52" font-size="11" fill="#d64541" text-anchor="middle">+0.4</text>
+      <rect x="114" y="70" width="24" height="73" fill="#1e9e5a"/>
+      <text x="126" y="155" font-size="11" fill="#1e9e5a" text-anchor="middle">-2.2</text>
+      <!-- ×2.5 -->
+      <rect x="204" y="47" width="24" height="23" fill="#d64541"/>
+      <text x="216" y="42" font-size="11" fill="#d64541" text-anchor="middle">+0.7</text>
+      <rect x="234" y="70" width="24" height="90" fill="#1e9e5a"/>
+      <text x="246" y="172" font-size="11" fill="#1e9e5a" text-anchor="middle">-2.7</text>
+      <!-- ×3 -->
+      <rect x="324" y="40" width="24" height="30" fill="#d64541"/>
+      <text x="336" y="35" font-size="11" fill="#d64541" text-anchor="middle">+0.9</text>
+      <rect x="354" y="70" width="24" height="97" fill="#1e9e5a"/>
+      <text x="366" y="179" font-size="11" fill="#1e9e5a" text-anchor="middle">-2.9</text>
+      <!-- ×4 -->
+      <rect x="444" y="30" width="24" height="40" fill="#d64541"/>
+      <text x="456" y="25" font-size="11" fill="#d64541" text-anchor="middle">+1.2</text>
+      <rect x="474" y="70" width="24" height="150" fill="#1e9e5a"/>
+      <text x="486" y="232" font-size="11" fill="#1e9e5a" text-anchor="middle">-4.5</text>
+      <!-- 标签 -->
+      <text x="96" y="245" font-size="13" text-anchor="middle" fill="#1f2937">×2</text>
+      <text x="216" y="245" font-size="13" text-anchor="middle" fill="#1f2937">×2.5</text>
+      <text x="336" y="245" font-size="13" text-anchor="middle" fill="#1f2937">×3</text>
+      <text x="456" y="245" font-size="13" text-anchor="middle" fill="#1f2937">×4</text>
+      <text x="30" y="74" font-size="12" fill="#6b7280">0%</text>
+      <text x="275" y="258" font-size="12" fill="#6b7280" text-anchor="middle">ATR 乘数</text>
+      <!-- 甜点标注 -->
+      <rect x="180" y="12" width="180" height="18" rx="9" fill="#2563eb" opacity="0.12"/>
+      <text x="270" y="25" font-size="11" fill="#2563eb" text-anchor="middle">甜点区间 ×2.5 ~ ×3</text>
+    </svg>
+  </div>
+  <p>乘数单调互换：<span class="up">平均收益随乘数上升（+0.4%→+1.2%）</span>，但 <span class="down">中位收益同步恶化（-2.2%→-4.5%）</span>。×2.5~×3 是「收益 / 回撤」甜点，故选定 <strong>ATR(14)×3</strong>。</p>
+
+  <h2>7. 入场质量过滤（反追涨）</h2>
+  <div class="card">
+    <table>
+      <tr><th>过滤方式</th><th style="text-align:right">对平均收益影响</th><th style="text-align:right">对中位收益影响</th><th style="text-align:right">结论</th></tr>
+      <tr class="hl"><td>乖离率 ≤ 3%（close/MA20−1）</td><td class="up">+0.1% → +0.3%</td><td class="up">-2.7% → -1.5%</td><td>信号砍到 1/4，明显改善</td></tr>
+      <tr><td>创新高过滤 / 带宽&gt;20% 等「追强类」</td><td class="down">负贡献</td><td class="down">负贡献</td><td>弃用</td></tr>
+    </table>
+  </div>
+  <p>「乖离率」= 收盘价相对 20 日均线的偏离度，用于拦住「已经涨得太快」的追高买点；≤3% 即只买「贴近均线、尚未大幅拉升」的启动位。</p>
+
+  <h2>8. 牛熊分段与择时基准</h2>
+  <div class="card">
+    <table>
+      <tr><th>出场(入场=五指标合力+连续牛势≥15+乖离≤3%)</th><th style="text-align:right">市场状态</th><th style="text-align:right">交易笔数</th><th style="text-align:right">胜率</th><th style="text-align:right">平均收益</th><th style="text-align:right">中位收益</th></tr>
+      <tr><td>ATR×3</td><td><span class="pill bull">牛市</span></td><td>598</td><td>38.1%</td><td class="up">+1.8%</td><td class="down">-2.3%</td></tr>
+      <tr><td>ATR×3</td><td><span class="pill bear">熊市</span></td><td>480</td><td>29.6%</td><td class="down">-0.3%</td><td class="down">-3.4%</td></tr>
+      <tr><td>AMA</td><td><span class="pill bull">牛市</span></td><td>634</td><td>33.8%</td><td class="up">+0.7%</td><td class="down">-1.3%</td></tr>
+      <tr><td>AMA</td><td><span class="pill bear">熊市</span></td><td>521</td><td>32.8%</td><td class="down">-0.4%</td><td class="down">-1.4%</td></tr>
+    </table>
+  </div>
+  <p>策略收益<strong>几乎全部来自牛市</strong>（ATR×3 牛 +1.8% vs 熊 -0.3%），说明<strong>择时是这套体系的核心</strong>。</p>
+  <p>择时基准对比：SMA200（10 个月均线，即 Meb Faber 趋势跟踪模型）vs EMA144，二者差异极小，<strong>SMA200 略优</strong>（策略收益 +1.8%/胜率 38.1% vs +1.7%/37.4%）。SMA200 下全样本牛市交易日占比 <strong>50.9%</strong>（849 天牛 / 820 天熊）。最终采用 <strong>沪深300 &gt; SMA200</strong> 作为牛熊依据。</p>
+
+  <h2>9. 最终回测（选定策略）</h2>
+  <p>在「SMA200 牛市过滤」下，对比 Vegas 连续牛势 5 / 10 / 15 日的入场效果（出场均为 ATR×3，入场均含五指标合力 + 乖离≤3%）。</p>
+  <div class="card">
+    <table>
+      <tr><th>连续牛势阈值</th><th style="text-align:right">交易笔数</th><th style="text-align:right">胜率</th><th style="text-align:right">平均收益</th><th style="text-align:right">中位收益</th></tr>
+      <tr><td>≥5 日</td><td>2254</td><td>36.7%</td><td class="up">+1.4%</td><td class="down">-3.0%</td></tr>
+      <tr class="hl"><td>≥10 日</td><td>1137</td><td>38.3%</td><td class="up">+1.7%</td><td class="down">-2.7%</td></tr>
+      <tr><td>≥15 日</td><td>598</td><td>38.1%</td><td class="up">+1.8%</td><td class="down">-2.3%</td></tr>
+    </table>
+  </div>
+  <div class="chart">
+    <h3>连续牛势阈值：平均收益与胜率</h3>
+    <div class="cap">红柱=平均收益；上方标注胜率、下方标注笔数；高亮为选定阈值 ≥10 日</div>
+    <svg viewBox="0 0 560 260" role="img" aria-label="连续牛势阈值对比">
+      <line x1="110" y1="20" x2="110" y2="200" stroke="#9ca3af" stroke-width="1"/>
+      <line x1="110" y1="200" x2="540" y2="200" stroke="#9ca3af" stroke-width="1.5"/>
+      <!-- 5日 -->
+      <rect x="125" y="74" width="70" height="126" fill="#d64541" opacity="0.75"/>
+      <text x="160" y="66" font-size="12" fill="#2563eb" text-anchor="middle" font-weight="600">胜率 36.7%</text>
+      <text x="160" y="48" font-size="12" fill="#d64541" text-anchor="middle" font-weight="600">+1.4%</text>
+      <text x="160" y="222" font-size="11" fill="#6b7280" text-anchor="middle">2254 笔</text>
+      <!-- 10日（选定） -->
+      <rect x="245" y="47" width="70" height="153" fill="#d64541"/>
+      <text x="280" y="38" font-size="12" fill="#2563eb" text-anchor="middle" font-weight="600">胜率 38.3%</text>
+      <text x="280" y="22" font-size="12" fill="#d64541" text-anchor="middle" font-weight="600">+1.7%</text>
+      <text x="280" y="222" font-size="11" fill="#6b7280" text-anchor="middle">1137 笔</text>
+      <!-- 15日 -->
+      <rect x="365" y="38" width="70" height="162" fill="#d64541" opacity="0.75"/>
+      <text x="400" y="30" font-size="12" fill="#2563eb" text-anchor="middle" font-weight="600">胜率 38.1%</text>
+      <text x="400" y="14" font-size="12" fill="#d64541" text-anchor="middle" font-weight="600">+1.8%</text>
+      <text x="400" y="222" font-size="11" fill="#6b7280" text-anchor="middle">598 笔</text>
+      <text x="160" y="245" font-size="13" text-anchor="middle" fill="#1f2937">≥5 日</text>
+      <text x="280" y="245" font-size="13" text-anchor="middle" fill="#1f2937">≥10 日</text>
+      <text x="400" y="245" font-size="13" text-anchor="middle" fill="#1f2937">≥15 日</text>
+      <text x="327" y="258" font-size="12" fill="#6b7280" text-anchor="middle">收益率 / 胜率随阈值单调改善，但信号数量递减</text>
+    </svg>
+  </div>
+  <p>选定 <strong>≥10 日</strong>：在收益上（+1.7% 平均 / 38.3% 胜率 / 1137 笔样本）处于较稳健的折中位置，样本量是 15 日的近两倍，统计更可靠。</p>
+
+  <h2>10. 每日运行脚本</h2>
+  <p>脚本 <code>daily_strategy.py</code> 已落地为该策略的每日选股工具：</p>
+  <pre>python daily_strategy.py                 # 用数据库最新交易日
+python daily_strategy.py --date 2025-03-07  # 指定日期复盘</pre>
+  <p>运行逻辑：先判断沪深300 vs SMA200 的牛熊 → 牛市则扫描全部 60 开头股票 → 输出满足「五指标合力 + 连续牛势≥10日 + 乖离≤3%」的候选（代码、名称、收盘、乖离率、连续牛势天数、ATR14、建议止损位=今日最高−3×ATR14）；熊市则空仓。</p>
+
+  <div class="card">
+    <h3>今日运行结果（基准日期 2026-10-30）</h3>
+    <table>
+      <tr><th>项目</th><th style="text-align:right">数值</th></tr>
+      <tr><td>沪深300 收盘 / SMA200</td><td>4.07 / 4.69</td></tr>
+      <tr><td>市场状态</td><td><span class="pill bear">熊市</span>（收盘 &lt; 200 日均线）</td></tr>
+      <tr><td>策略动作</td><td class="down">空仓，不开新仓</td></tr>
+    </table>
+    <p class="tag">验证（最近牛市日 2026-08-18 实测）：1693 只有效 → 112 只五指标合力 → 42 只连续牛势≥10 → 0 只乖离≤3%。当日无干净入场点属正常，反映该反追涨策略的选择性。</p>
+  </div>
+
+  <h2>11. 使用说明与局限性</h2>
+  <ul>
+    <li><strong>仓位纪律</strong>：仅在「沪深300 &gt; SMA200」的牛市阶段开仓，熊市一律空仓，这是本策略收益的全部来源所在。</li>
+    <li><strong>成本敏感性</strong>：单笔平均 +1.7%、中位 -2.7% 的 alpha 很薄，实盘务必计入佣金 / 印花税 / 滑点，否则仅靠该策略难以盈利。</li>
+    <li><strong>未计成本</strong>：以上全部回测为收盘价口径、未计交易成本与分红再投资细节，结果仅供研究参考，不构成投资建议。</li>
+    <li><strong>数据口径</strong>：股票为前复权日线；停牌日在每日脚本中自动跳过。</li>
+  </ul>
+
+  <p class="tag" style="margin-top:32px">— 报告结束 · 由上证A股趋势筛选系统回测会话生成 —</p>
+</div>
+</body>
+</html>

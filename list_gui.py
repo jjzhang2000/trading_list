@@ -46,7 +46,7 @@
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, scrolledtext
+from tkinter import ttk, messagebox, scrolledtext, font as tkfont
 import threading
 from datetime import datetime
 from typing import List, Optional
@@ -62,11 +62,12 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.dates import WeekdayLocator, MO, DateFormatter
 
 from data import init_db, extract_data, read_data, migrate_trades
-from tech import supertrend, vegas, bollingerband, occross, vp_slope, trend_score
+from tech import supertrend, vegas, bollingerband, occross, vp_slope, trend_score, atr_stop
 from data.read_data import get_latest_trading_dates, get_latest_indicators, get_latest_trading_date
 from utils.logger import get_logger
 from utils.window_state import load_window_state, save_window_state
 from kline_window import KLineWindow
+import daily_strategy
 
 logger = get_logger(__name__)
 
@@ -359,6 +360,10 @@ class StockFilterGUI:
         self.notebook.add(self.query_tab, text='查询')
         self.query_tree = self._make_tree(self.query_tab)
 
+        daily_tab = ttk.Frame(self.notebook)
+        self.notebook.add(daily_tab, text='每日策略')
+        self.daily_tree = self._make_daily_tree(daily_tab)
+
     def _setup_score_chart(self, parent):
         """设置图表框：显示选中股票近30个交易日的指标总分变化曲线"""
         chart_frame = ttk.Frame(parent)
@@ -540,7 +545,7 @@ class StockFilterGUI:
             try:
                 extract_data.create_database(extract_data.DB_PATH)
                 
-                stock_list = extract_data.get_sh_a_stock_list()
+                stock_list = extract_data.get_all_symbols()
                 total = len(stock_list)
                 
                 if total == 0:
@@ -581,6 +586,72 @@ class StockFilterGUI:
         self.worker_thread = StoppableThread(target=run)
         self.worker_thread.start()
     
+    def _make_daily_tree(self, parent) -> ttk.Treeview:
+        """创建每日策略结果区：顶部状态栏 + 候选列表Treeview（列结构不同于标准表格）"""
+        container = ttk.Frame(parent)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        self.daily_status = tk.Label(container, text='尚未运行每日策略',
+                                     anchor='w', justify=tk.LEFT, fg='#555555')
+        self.daily_status.pack(fill=tk.X, padx=6, pady=(6, 2))
+
+        columns = ('code', 'name', 'close', 'bias', 'streak', 'atr', 'stop')
+        tree = ttk.Treeview(container, columns=columns, show='headings')
+
+        tree.heading('code', text='代码')
+        tree.heading('name', text='名称')
+        tree.heading('close', text='收盘')
+        tree.heading('bias', text='乖离率')
+        tree.heading('streak', text='连续牛势')
+        tree.heading('atr', text='ATR14')
+        tree.heading('stop', text='建议止损位')
+
+        tree.column('code', width=70, anchor=tk.CENTER)
+        tree.column('name', width=90, anchor=tk.W)
+        tree.column('close', width=70, anchor=tk.E)
+        tree.column('bias', width=70, anchor=tk.E)
+        tree.column('streak', width=70, anchor=tk.CENTER)
+        tree.column('atr', width=70, anchor=tk.E)
+        tree.column('stop', width=90, anchor=tk.E)
+
+        vsb = ttk.Scrollbar(container, orient=tk.VERTICAL, command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        tree._vsb = vsb
+        return tree
+
+    def _populate_daily_tab(self, result):
+        """把 run_daily_target 的结构化结果展示到「每日策略」tab"""
+        if result.get('error'):
+            self.daily_status.config(text=result['error'])
+            self.daily_tree.delete(*self.daily_tree.get_children())
+            self._refresh_tree_scrollbar(self.daily_tree)
+            return
+
+        regime = result['regime']
+        status = (f"基准日期 {result['target']}  |  "
+                  f"沪深300 收盘 {result['bench_close']:.2f} / SMA60 {result['bench_ma']:.2f}"
+                  f"  →  {'牛市' if regime == '牛' else '熊市'}")
+        if regime == '牛':
+            status += (f"  |  候选 {len(result['candidates'])} 只"
+                       f"（可计算指标 {result['total_valid']} / 五指标合力 {result['five_ok']}"
+                       f" / 连续牛势≥10日 {result['streak_ok']}）")
+        else:
+            status += "  |  空仓，不开新仓"
+        self.daily_status.config(text=status)
+
+        tree = self.daily_tree
+        tree.delete(*tree.get_children())
+        for r in result['candidates']:
+            tree.insert('', tk.END, values=(
+                r['code'], r['name'], f"{r['close']:.2f}",
+                f"{r['bias'] * 100:.2f}%", str(r['streak']),
+                f"{r['atr']:.2f}", f"{r['stop']:.2f}",
+            ))
+        self._refresh_tree_scrollbar(tree)
+
     def _make_tree(self, parent) -> ttk.Treeview:
         """创建标准的结果表格Treeview（带垂直滚动条，数据不足一屏时滚动条置灰）"""
         container = ttk.Frame(parent)
@@ -614,6 +685,11 @@ class StockFilterGUI:
         tree.tag_configure('up', foreground='green')
         tree.tag_configure('down', foreground='red')
         tree.tag_configure('flat', foreground='black')
+
+        # 跌破 ATR 移动止损线的持仓行使用加粗字体（仅加粗，保留涨跌颜色）
+        bold_font = tkfont.nametofont('TkDefaultFont').copy()
+        bold_font.configure(weight='bold')
+        tree.tag_configure('stop_loss', font=bold_font)
 
         # 绑定单击选中事件：同时更新总分趋势图并打开K线图窗口
         tree.bind('<<TreeviewSelect>>', self._on_tree_select)
@@ -661,9 +737,13 @@ class StockFilterGUI:
             total_str = str(total) if isinstance(total, (int, float)) else str(total)
 
             trend = item.get('trend', 'flat')
+            tags = [trend]
+            # 跌破 ATR 移动止损线的持仓行整行加粗
+            if item.get('stop_loss'):
+                tags.append('stop_loss')
             tree.insert('', tk.END, values=(
                 code, name, supertrend_str, vegas_str, bb_str, occ_str, vp_str, er_str, total_str
-            ), tags=(trend,))
+            ), tags=tuple(tags))
 
         self._refresh_tree_scrollbar(tree)
 
@@ -913,6 +993,26 @@ class StockFilterGUI:
         items.sort(key=lambda x: x['total'], reverse=True)
         return items
 
+    def _mark_stop_loss(self, items: List[dict]):
+        """为持仓items标记是否跌破 ATR(14)×3 移动止损线（供表格整行加粗）。
+
+        缺少买入记录或历史数据不足时跳过，标记为 False，不报错。
+        """
+        for item in items:
+            item['stop_loss'] = False
+            code = item.get('code')
+            if not code:
+                continue
+            entry = migrate_trades.get_current_holding_entry(code)
+            if not entry:
+                continue
+            entry_date, entry_price = entry
+            try:
+                item['stop_loss'] = atr_stop.is_below_atr_stop(code, entry_date, entry_price)
+            except Exception as e:
+                logger.warning(f"计算 {code} ATR止损线失败: {e}")
+                item['stop_loss'] = False
+
     def load_startup_holdings_history(self):
         """程序启动时加载持仓/历史两个tab的最新保存指标数据，无需等待筛选"""
         try:
@@ -927,6 +1027,7 @@ class StockFilterGUI:
 
         self.holding_list = self._build_items_from_saved(
             [c for c in sorted(holding_codes)], code_to_name)
+        self._mark_stop_loss(self.holding_list)
         history_codes = [c for c in sorted(closed_codes) if c not in holding_codes]
         self.history_list = self._build_items_from_saved(history_codes, code_to_name)
 
@@ -1206,6 +1307,7 @@ class StockFilterGUI:
                 if holding_list:
                     self._compute_indicators(holding_list, date)
                     holding_items = self._score_and_build_items(holding_list, date, code_to_name)
+                    self._mark_stop_loss(holding_items)
                 else:
                     holding_items = []
 
@@ -1229,6 +1331,15 @@ class StockFilterGUI:
                 self.root.after(0, lambda: self.log_result(
                     f"筛选完成！股票 {len(stock_items)} 只, ETF {len(etf_items)} 只, "
                     f"持仓 {len(holding_items)} 只, 历史 {len(history_items)} 只"))
+
+                # === 每日策略（第六个 tab）：筛选流程末端调用 ==="
+                self.root.after(0, lambda: self.log_result("=== 每日策略计算开始 ==="))
+                daily_result = daily_strategy.run_daily_target(None)
+                self.root.after(0, lambda r=daily_result: self._populate_daily_tab(r))
+                self.root.after(0, lambda r=daily_result: self.log_result(
+                    r['error'] if r.get('error') else
+                    f"每日策略完成！市场{'牛市' if r['regime'] == '牛' else '熊市'}, "
+                    f"候选 {len(r['candidates'])} 只"))
 
             except Exception as e:
                 error_msg = str(e)
