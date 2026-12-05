@@ -1,0 +1,397 @@
+# -*- coding: utf-8 -*-
+"""
+筛选编排服务
+
+从 list_gui.py 抽出的与界面无关的逻辑：
+    - 筛选管线（五指标依次过滤）
+    - 指标补算、总分计算、总分升降趋势
+    - ER 计算
+    - 筛选结果构建与排序
+    - 持仓 ATR 止损标记
+    - 启动时从缓存加载持仓/历史数据
+    - 股票/ETF/持仓/历史完整筛选编排
+
+所有进度信息通过 progress_cb(message) 回调输出，不依赖 tkinter。
+"""
+
+import os
+import sys
+from typing import Callable, Dict, List, Optional, Tuple
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from data import migrate_trades, read_data
+from data.read_data import get_latest_indicators, get_latest_trading_dates
+from tech import (
+    atr_stop,
+    bollingerband,
+    occross,
+    supertrend,
+    trend_score,
+    vegas,
+    vp_slope,
+)
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+ProgressCallback = Optional[Callable[[str], None]]
+
+
+def _emit(progress_cb: ProgressCallback, message: str) -> None:
+    """输出进度信息；未提供回调时静默。"""
+    if progress_cb:
+        progress_cb(message)
+
+
+def get_holding_codes() -> List[str]:
+    """从数据库交易流水读取持仓股票代码（净持仓数量>0）"""
+    codes = migrate_trades.get_holding_position_codes()
+    logger.info(f"读取到 {len(codes)} 只持仓股票")
+    return codes
+
+
+def compute_er(stock_code: str, date: str, period: int = 10) -> Optional[float]:
+    """计算效率系数 ER（Efficiency Ratio），仅用于展示，不参与筛选、不计入总分。
+
+    Args:
+        stock_code: 股票代码
+        date: 截止日期（YYYY-MM-DD格式）
+        period: ER 窗口，默认10个交易日
+
+    Returns:
+        有方向 ER 值（-1~1，正值表示上涨、负值表示下跌），数据不足返回 None
+    """
+    df = read_data.get_stock_price_before_date(stock_code, date, limit=period + 1)
+    if df is None or len(df) < period + 1:
+        return None
+    closes = df['close'].astype(float).tolist()
+    # 带方向的净位移：不取绝对值，符号即涨跌方向
+    net_change = closes[-1] - closes[-(period + 1)]
+    volatility = sum(abs(closes[i] - closes[i - 1]) for i in range(len(closes) - period, len(closes)))
+    if volatility == 0:
+        return 0.0
+    return net_change / volatility
+
+
+def compute_total_for_date(stock_code: str, date: str) -> int:
+    """计算某股票在指定日期的5指标总分（优先读缓存，未命中则计算并缓存）"""
+    st_val = round(supertrend._get_st_signal(stock_code, date) or 0)
+    vegas_val = vegas.get_vegas_value(stock_code, date) or 0
+    bb_val = bollingerband.get_bb_value(stock_code, date) or 0
+    occ_val = occross.get_occ_value(stock_code, date) or 0
+    vp_val = vp_slope.get_vp_value(stock_code, date) or 0
+    return st_val + vegas_val + bb_val + occ_val + vp_val
+
+
+def get_total_trend(stock_code: str, current_total: int) -> str:
+    """根据最近两个交易日总分升降返回 'up' / 'down' / 'flat'"""
+    dates = get_latest_trading_dates(stock_code, 2)
+    if len(dates) < 2:
+        return 'flat'
+
+    prev_total = compute_total_for_date(stock_code, dates[1])
+    if current_total > prev_total:
+        return 'up'
+    if current_total < prev_total:
+        return 'down'
+    return 'flat'
+
+
+def run_filter_pipeline(codes: list, active_filters: list, date: str,
+                        label: str, progress_cb: ProgressCallback = None) -> list:
+    """
+    对一组代码依次执行所有启用的筛选器，返回通过筛选的代码列表。
+
+    Args:
+        codes: 待筛选的代码列表
+        active_filters: 启用的筛选器名称列表
+        date: 筛选日期
+        label: 日志标签（如"股票"或"ETF"）
+        progress_cb: 进度回调
+    Returns:
+        通过所有筛选器的代码列表
+    """
+    if not codes:
+        return []
+
+    if 'supertrend' in active_filters:
+        _emit(progress_cb, f"[{label}] SuperTrend筛选 - 输入: {len(codes)}")
+        df = supertrend.filter_bullish_stocks(date, stock_codes=codes)
+        codes = df['stock_code'].tolist() if not df.empty else []
+        _emit(progress_cb, f"[{label}] SuperTrend筛选 - 输出: {len(codes)}")
+        if not codes:
+            return []
+
+    if 'vegas' in active_filters and codes:
+        _emit(progress_cb, f"[{label}] Vegas通道筛选 - 输入: {len(codes)}")
+        df = vegas.filter_bullish_stocks(date, codes)
+        codes = df['stock_code'].tolist() if not df.empty else []
+        _emit(progress_cb, f"[{label}] Vegas通道筛选 - 输出: {len(codes)}")
+        if not codes:
+            return []
+
+    if 'bollingerband' in active_filters and codes:
+        _emit(progress_cb, f"[{label}] 布林带筛选 - 输入: {len(codes)}")
+        df = bollingerband.filter_stocks_by_bandwidth(date, codes, threshold=10.0)
+        codes = df['stock_code'].tolist() if not df.empty else []
+        _emit(progress_cb, f"[{label}] 布林带筛选 - 输出: {len(codes)}")
+        if not codes:
+            return []
+
+    if 'occross' in active_filters and codes:
+        _emit(progress_cb, f"[{label}] OCC指标筛选 - 输入: {len(codes)}")
+        df = occross.filter_bullish_stocks(date, codes)
+        codes = df['stock_code'].tolist() if not df.empty else []
+        _emit(progress_cb, f"[{label}] OCC指标筛选 - 输出: {len(codes)}")
+        if not codes:
+            return []
+
+    if 'vp_slope' in active_filters and codes:
+        _emit(progress_cb, f"[{label}] VP Slope筛选 - 输入: {len(codes)}")
+        df = vp_slope.filter_stocks_by_slope(date, codes)
+        codes = df['stock_code'].tolist() if not df.empty else []
+        _emit(progress_cb, f"[{label}] VP Slope筛选 - 输出: {len(codes)}")
+
+    return codes
+
+
+def score_and_build_items(codes: list, date: str, code_to_name: dict,
+                          progress_cb: ProgressCallback = None) -> list:
+    """
+    对筛选通过的代码计算趋势强度评分，构建展示用的item列表。
+
+    Args:
+        codes: 筛选通过的代码列表
+        date: 筛选日期
+        code_to_name: 代码→名称映射
+        progress_cb: 进度回调
+    Returns:
+        包含指标值的dict列表
+    """
+    if not codes:
+        return []
+
+    _emit(progress_cb, "计算趋势强度评分...")
+    strength_df = trend_score.rank_stocks_by_strength(codes, date)
+
+    if not strength_df.empty:
+        items = []
+        for _, row in strength_df.iterrows():
+            items.append({
+                'code': row['stock_code'],
+                'name': row['stock_name'],
+                'supertrend': row.get('supertrend', 0),
+                'vegas': row.get('vegas', 0),
+                'bollingerbands': row.get('bollingerbands', 0),
+                'occross': row.get('openclosecross', 0),
+                'volumeprofile': row.get('volumeprofile', 0),
+                'er': compute_er(row['stock_code'], date),
+                'total': row['strength_score'],
+            })
+        for item in items:
+            item['trend'] = get_total_trend(item['code'], item['total'])
+        return items
+    else:
+        return [{'code': c, 'name': code_to_name.get(c, ''), 'er': compute_er(c, date),
+                 'total': 0, 'trend': 'flat'}
+                for c in sorted(codes)]
+
+
+def compute_indicators(codes: list, date: str, progress_cb: ProgressCallback = None) -> None:
+    """为指定代码列表补算所有指标（未经过筛选循环，DB中无缓存）"""
+    if not codes:
+        return
+    _emit(progress_cb, f"补算 {len(codes)} 只股票指标...")
+    for hcode in codes:
+        supertrend._get_st_signal(hcode, date)
+        vegas.get_vegas_value(hcode, date)
+        bollingerband.get_bb_value(hcode, date)
+        occross.get_occ_value(hcode, date)
+        vp_slope.get_vp_value(hcode, date)
+
+
+def build_items_from_saved(codes: List[str], code_to_name: dict) -> List[dict]:
+    """从 stock_indicators 表最新保存的指标数据构建展示项，按总分降序，不重新计算指标"""
+    items = []
+    for code in codes:
+        row = get_latest_indicators(code)
+        if row is None:
+            continue
+        st = row.get('supertrend') or 0
+        vg = row.get('vegas') or 0
+        bb = row.get('bollingerbands') or 0
+        oc = row.get('openclosecross') or 0
+        vp = row.get('volumeprofile') or 0
+        items.append({
+            'code': code,
+            'name': code_to_name.get(code, code),
+            'supertrend': st,
+            'vegas': vg,
+            'bollingerbands': bb,
+            'occross': oc,
+            'volumeprofile': vp,
+            'er': None,
+            'total': st + vg + bb + oc + vp,
+        })
+    items.sort(key=lambda x: x['total'], reverse=True)
+    return items
+
+
+def mark_stop_loss(items: List[dict]) -> None:
+    """为持仓items标记是否跌破 ATR(14)×3 移动止损线（供表格整行加粗）。
+
+    缺少买入记录或历史数据不足时跳过，标记为 False，不报错。
+    """
+    for item in items:
+        item['stop_loss'] = False
+        code = item.get('code')
+        if not code:
+            continue
+        entry = migrate_trades.get_current_holding_entry(code)
+        if not entry:
+            continue
+        entry_date, entry_price = entry
+        try:
+            item['stop_loss'] = atr_stop.is_below_atr_stop(code, entry_date, entry_price)
+        except Exception as e:
+            logger.warning(f"计算 {code} ATR止损线失败: {e}")
+            item['stop_loss'] = False
+
+
+def load_startup_holdings_history() -> Tuple[List[dict], List[dict]]:
+    """程序启动时从缓存加载持仓/历史两个tab的最新保存指标数据。
+
+    Returns:
+        (持仓items, 历史items)；读取失败时返回 ([], [])
+    """
+    try:
+        holding_codes = set(get_holding_codes())
+        closed_codes = set(migrate_trades.get_closed_position_codes())
+        code_to_name = {}
+        for code, name in read_data.get_all_stock_codes_with_names():
+            code_to_name[code] = name or code
+    except Exception as e:
+        logger.warning(f"启动加载持仓/历史失败: {e}")
+        return [], []
+
+    holding_items = build_items_from_saved([c for c in sorted(holding_codes)], code_to_name)
+    mark_stop_loss(holding_items)
+    history_codes = [c for c in sorted(closed_codes) if c not in holding_codes]
+    history_items = build_items_from_saved(history_codes, code_to_name)
+    return holding_items, history_items
+
+
+def build_query_item(stock_code: str, date: str, name: str) -> dict:
+    """计算单只股票当前日期的指标值、ER、总分与趋势，供查询tab展示。"""
+    st_val = round(supertrend._get_st_signal(stock_code, date) or 0)
+    vegas_val = vegas.get_vegas_value(stock_code, date) or 0
+    bb_val = bollingerband.get_bb_value(stock_code, date) or 0
+    occ_val = occross.get_occ_value(stock_code, date) or 0
+    vp_val = vp_slope.get_vp_value(stock_code, date) or 0
+    er_val = compute_er(stock_code, date)
+
+    total = st_val + vegas_val + bb_val + occ_val + vp_val
+
+    return {
+        'code': stock_code,
+        'name': name,
+        'supertrend': st_val,
+        'vegas': vegas_val,
+        'bollingerbands': bb_val,
+        'occross': occ_val,
+        'volumeprofile': vp_val,
+        'er': er_val,
+        'total': total,
+        'trend': get_total_trend(stock_code, total),
+    }
+
+
+def check_vegas_pass(stock_code: str, date: str) -> bool:
+    """检查Vegas是否通过筛选（多头排列且连续多头>=5天）"""
+    vegas_df = vegas.get_stock_vegas(stock_code, date, days=800)
+    if vegas_df is not None and not vegas_df.empty:
+        if int(vegas_df.iloc[-1]['trend_direction']) != 1:
+            return False
+        # 计算连续多头天数
+        bullish_streak = 0
+        for j in range(len(vegas_df) - 1, -1, -1):
+            if vegas_df.iloc[j]['trend_direction'] == 1:
+                bullish_streak += 1
+            else:
+                break
+        return bullish_streak >= 5
+    return False
+
+
+def check_vp_pass(stock_code: str, date: str) -> bool:
+    """检查VP Slope是否通过筛选（slope_long > 0）"""
+    vp_df = vp_slope.get_stock_slope(stock_code, date, days=150)
+    if vp_df is not None and not vp_df.empty:
+        return float(vp_df.iloc[-1]['slope_long']) > 0
+    return False
+
+
+def run_screening(stock_list: list, active_filters: list, date: str,
+                  progress_cb: ProgressCallback = None) -> Dict[str, List[dict]]:
+    """
+    执行完整筛选编排：股票、ETF、持仓、历史四组。
+
+    Args:
+        stock_list: [(代码, 名称), ...]
+        active_filters: 启用的筛选器名称列表
+        date: 筛选日期
+        progress_cb: 进度回调
+    Returns:
+        {'stock': [...], 'etf': [...], 'holding': [...], 'history': [...]}
+    """
+    all_codes = [code for code, name in stock_list]
+    code_to_name = {code: name for code, name in stock_list}
+
+    # 读取持仓
+    holding_codes = set(get_holding_codes())
+
+    # 按前缀分组（扣除持仓）
+    stock_codes = [c for c in all_codes if c.startswith('60') and c not in holding_codes]
+    etf_codes = [c for c in all_codes if c.startswith('5') and c not in holding_codes]
+    holding_list = [c for c in all_codes if c in holding_codes]
+
+    _emit(progress_cb,
+          f"分组: 股票 {len(stock_codes)} 只, ETF {len(etf_codes)} 只, 持仓 {len(holding_list)} 只")
+
+    # === 股票筛选（60开头，扣除持仓）===
+    _emit(progress_cb, "=== 股票筛选开始 ===")
+    stock_filtered = run_filter_pipeline(stock_codes, active_filters, date, '股票', progress_cb)
+    stock_items = score_and_build_items(stock_filtered, date, code_to_name, progress_cb)
+
+    # === ETF筛选（5开头，扣除持仓）===
+    _emit(progress_cb, "=== ETF筛选开始 ===")
+    etf_filtered = run_filter_pipeline(etf_codes, active_filters, date, 'ETF', progress_cb)
+    etf_items = score_and_build_items(etf_filtered, date, code_to_name, progress_cb)
+
+    # === 持仓股票计算（不筛选，直接计算指标）===
+    _emit(progress_cb, "=== 持仓计算开始 ===")
+    if holding_list:
+        compute_indicators(holding_list, date, progress_cb)
+        holding_items = score_and_build_items(holding_list, date, code_to_name, progress_cb)
+        mark_stop_loss(holding_items)
+    else:
+        holding_items = []
+
+    # === 历史（已平仓）股票计算（扣除持仓）===
+    _emit(progress_cb, "=== 历史(已平仓)计算开始 ===")
+    closed_codes = migrate_trades.get_closed_position_codes()
+    history_codes = [c for c in closed_codes
+                     if c not in holding_codes and c in code_to_name]
+    if history_codes:
+        compute_indicators(history_codes, date, progress_cb)
+        history_items = score_and_build_items(history_codes, date, code_to_name, progress_cb)
+    else:
+        history_items = []
+
+    return {
+        'stock': stock_items,
+        'etf': etf_items,
+        'holding': holding_items,
+        'history': history_items,
+    }

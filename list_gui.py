@@ -62,44 +62,14 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.dates import WeekdayLocator, MO, DateFormatter
 
 from data import init_db, extract_data, read_data, migrate_trades
-from tech import supertrend, vegas, bollingerband, occross, vp_slope, trend_score, atr_stop
-from data.read_data import get_latest_trading_dates, get_latest_indicators, get_latest_trading_date
+from data.read_data import get_latest_trading_dates, get_latest_trading_date
+from services import screening
 from utils.logger import get_logger
 from utils.window_state import load_window_state, save_window_state
 from kline_window import KLineWindow
 import daily_strategy
 
 logger = get_logger(__name__)
-
-
-def get_holding_codes() -> List[str]:
-    """从数据库交易流水读取持仓股票代码（净持仓数量>0）"""
-    codes = migrate_trades.get_holding_position_codes()
-    logger.info(f"读取到 {len(codes)} 只持仓股票")
-    return codes
-
-
-def _compute_er(stock_code: str, date: str, period: int = 10) -> Optional[float]:
-    """计算效率系数 ER（Efficiency Ratio），仅用于展示，不参与筛选、不计入总分。
-
-    Args:
-        stock_code: 股票代码
-        date: 截止日期（YYYY-MM-DD格式）
-        period: ER 窗口，默认10个交易日
-
-    Returns:
-        有方向 ER 值（-1~1，正值表示上涨、负值表示下跌），数据不足返回 None
-    """
-    df = read_data.get_stock_price_before_date(stock_code, date, limit=period + 1)
-    if df is None or len(df) < period + 1:
-        return None
-    closes = df['close'].astype(float).tolist()
-    # 带方向的净位移：不取绝对值，符号即涨跌方向
-    net_change = closes[-1] - closes[-(period + 1)]
-    volatility = sum(abs(closes[i] - closes[i - 1]) for i in range(len(closes) - period, len(closes)))
-    if volatility == 0:
-        return 0.0
-    return net_change / volatility
 
 
 class StoppableThread(threading.Thread):
@@ -807,7 +777,7 @@ class StockFilterGUI:
                 for d in dates:
                     if self._score_token != token:
                         return
-                    total = self._compute_total_for_date(stock_code, d)
+                    total = screening.compute_total_for_date(stock_code, d)
                     points.append((d, total))
 
                 self.root.after(0, lambda: self._draw_score_chart(stock_code, stock_name, points, token))
@@ -967,95 +937,11 @@ class StockFilterGUI:
         self._populate_tree(self.history_tree, self.history_list)
         self._populate_tree(self.query_tree, self.query_list)
     
-    def _build_items_from_saved(self, codes: List[str], code_to_name: dict) -> List[dict]:
-        """从 stock_indicators 表最新保存的指标数据构建展示项，按总分降序，不重新计算指标"""
-        items = []
-        for code in codes:
-            row = get_latest_indicators(code)
-            if row is None:
-                continue
-            st = row.get('supertrend') or 0
-            vg = row.get('vegas') or 0
-            bb = row.get('bollingerbands') or 0
-            oc = row.get('openclosecross') or 0
-            vp = row.get('volumeprofile') or 0
-            items.append({
-                'code': code,
-                'name': code_to_name.get(code, code),
-                'supertrend': st,
-                'vegas': vg,
-                'bollingerbands': bb,
-                'occross': oc,
-                'volumeprofile': vp,
-                'er': None,
-                'total': st + vg + bb + oc + vp,
-            })
-        items.sort(key=lambda x: x['total'], reverse=True)
-        return items
-
-    def _mark_stop_loss(self, items: List[dict]):
-        """为持仓items标记是否跌破 ATR(14)×3 移动止损线（供表格整行加粗）。
-
-        缺少买入记录或历史数据不足时跳过，标记为 False，不报错。
-        """
-        for item in items:
-            item['stop_loss'] = False
-            code = item.get('code')
-            if not code:
-                continue
-            entry = migrate_trades.get_current_holding_entry(code)
-            if not entry:
-                continue
-            entry_date, entry_price = entry
-            try:
-                item['stop_loss'] = atr_stop.is_below_atr_stop(code, entry_date, entry_price)
-            except Exception as e:
-                logger.warning(f"计算 {code} ATR止损线失败: {e}")
-                item['stop_loss'] = False
-
     def load_startup_holdings_history(self):
         """程序启动时加载持仓/历史两个tab的最新保存指标数据，无需等待筛选"""
-        try:
-            holding_codes = set(get_holding_codes())
-            closed_codes = set(migrate_trades.get_closed_position_codes())
-            code_to_name = {}
-            for code, name in read_data.get_all_stock_codes_with_names():
-                code_to_name[code] = name or code
-        except Exception as e:
-            logger.warning(f"启动加载持仓/历史失败: {e}")
-            return
-
-        self.holding_list = self._build_items_from_saved(
-            [c for c in sorted(holding_codes)], code_to_name)
-        self._mark_stop_loss(self.holding_list)
-        history_codes = [c for c in sorted(closed_codes) if c not in holding_codes]
-        self.history_list = self._build_items_from_saved(history_codes, code_to_name)
-
+        self.holding_list, self.history_list = screening.load_startup_holdings_history()
         self._populate_tree(self.holding_tree, self.holding_list)
         self._populate_tree(self.history_tree, self.history_list)
-
-    def _check_vegas_pass(self, stock_code: str, date: str) -> bool:
-        """检查Vegas是否通过筛选（多头排列且连续多头>=5天）"""
-        vegas_df = vegas.get_stock_vegas(stock_code, date, days=800)
-        if vegas_df is not None and not vegas_df.empty:
-            if int(vegas_df.iloc[-1]['trend_direction']) != 1:
-                return False
-            # 计算连续多头天数
-            bullish_streak = 0
-            for j in range(len(vegas_df) - 1, -1, -1):
-                if vegas_df.iloc[j]['trend_direction'] == 1:
-                    bullish_streak += 1
-                else:
-                    break
-            return bullish_streak >= 5
-        return False
-
-    def _check_vp_pass(self, stock_code: str, date: str) -> bool:
-        """检查VP Slope是否通过筛选（slope_long > 0）"""
-        vp_df = vp_slope.get_stock_slope(stock_code, date, days=150)
-        if vp_df is not None and not vp_df.empty:
-            return float(vp_df.iloc[-1]['slope_long']) > 0
-        return False
 
     def _get_stock_name(self, stock_code: str) -> Optional[str]:
         """根据股票代码查找名称，找不到返回None"""
@@ -1084,27 +970,7 @@ class StockFilterGUI:
             messagebox.showwarning("警告", f"未找到股票 {stock_code}！", parent=self.root)
             return
 
-        st_val = round(supertrend._get_st_signal(stock_code, date) or 0)
-        vegas_val = vegas.get_vegas_value(stock_code, date) or 0
-        bb_val = bollingerband.get_bb_value(stock_code, date) or 0
-        occ_val = occross.get_occ_value(stock_code, date) or 0
-        vp_val = vp_slope.get_vp_value(stock_code, date) or 0
-        er_val = _compute_er(stock_code, date)
-
-        total = st_val + vegas_val + bb_val + occ_val + vp_val
-
-        item = {
-            'code': stock_code,
-            'name': name,
-            'supertrend': st_val,
-            'vegas': vegas_val,
-            'bollingerbands': bb_val,
-            'occross': occ_val,
-            'volumeprofile': vp_val,
-            'er': er_val,
-            'total': total,
-            'trend': self._get_total_trend(stock_code, total),
-        }
+        item = screening.build_query_item(stock_code, date, name)
 
         # 已查询过相同代码则更新，否则追加
         self.query_list = [it for it in self.query_list if it.get('code') != stock_code]
@@ -1112,135 +978,7 @@ class StockFilterGUI:
 
         self._populate_tree(self.query_tree, self.query_list)
         self.notebook.select(self.query_tab)
-        self.log_result(f"查询 {stock_code} {item['name']}：总分 {total}")
-
-    def _run_filter_pipeline(self, codes: list, active_filters: list, date: str, label: str) -> list:
-        """
-        对一组代码依次执行所有启用的筛选器，返回通过筛选的代码列表。
-
-        Args:
-            codes: 待筛选的代码列表
-            active_filters: 启用的筛选器名称列表
-            date: 筛选日期
-            label: 日志标签（如"股票"或"ETF"）
-        Returns:
-            通过所有筛选器的代码列表
-        """
-        if not codes:
-            return []
-
-        if 'supertrend' in active_filters:
-            self.root.after(0, lambda: self.log_result(f"[{label}] SuperTrend筛选 - 输入: {len(codes)}"))
-            df = supertrend.filter_bullish_stocks(date, stock_codes=codes)
-            codes = df['stock_code'].tolist() if not df.empty else []
-            self.root.after(0, lambda c=len(codes): self.log_result(f"[{label}] SuperTrend筛选 - 输出: {c}"))
-            if not codes:
-                return []
-
-        if 'vegas' in active_filters and codes:
-            self.root.after(0, lambda: self.log_result(f"[{label}] Vegas通道筛选 - 输入: {len(codes)}"))
-            df = vegas.filter_bullish_stocks(date, codes)
-            codes = df['stock_code'].tolist() if not df.empty else []
-            self.root.after(0, lambda c=len(codes): self.log_result(f"[{label}] Vegas通道筛选 - 输出: {c}"))
-            if not codes:
-                return []
-
-        if 'bollingerband' in active_filters and codes:
-            self.root.after(0, lambda: self.log_result(f"[{label}] 布林带筛选 - 输入: {len(codes)}"))
-            df = bollingerband.filter_stocks_by_bandwidth(date, codes, threshold=10.0)
-            codes = df['stock_code'].tolist() if not df.empty else []
-            self.root.after(0, lambda c=len(codes): self.log_result(f"[{label}] 布林带筛选 - 输出: {c}"))
-            if not codes:
-                return []
-
-        if 'occross' in active_filters and codes:
-            self.root.after(0, lambda: self.log_result(f"[{label}] OCC指标筛选 - 输入: {len(codes)}"))
-            df = occross.filter_bullish_stocks(date, codes)
-            codes = df['stock_code'].tolist() if not df.empty else []
-            self.root.after(0, lambda c=len(codes): self.log_result(f"[{label}] OCC指标筛选 - 输出: {c}"))
-            if not codes:
-                return []
-
-        if 'vp_slope' in active_filters and codes:
-            self.root.after(0, lambda: self.log_result(f"[{label}] VP Slope筛选 - 输入: {len(codes)}"))
-            df = vp_slope.filter_stocks_by_slope(date, codes)
-            codes = df['stock_code'].tolist() if not df.empty else []
-            self.root.after(0, lambda c=len(codes): self.log_result(f"[{label}] VP Slope筛选 - 输出: {c}"))
-
-        return codes
-
-    def _score_and_build_items(self, codes: list, date: str, code_to_name: dict) -> list:
-        """
-        对筛选通过的代码计算趋势强度评分，构建展示用的item列表。
-
-        Args:
-            codes: 筛选通过的代码列表
-            date: 筛选日期
-            code_to_name: 代码→名称映射
-        Returns:
-            包含指标值的dict列表
-        """
-        if not codes:
-            return []
-
-        self.root.after(0, lambda: self.log_result("计算趋势强度评分..."))
-        strength_df = trend_score.rank_stocks_by_strength(codes, date)
-
-        if not strength_df.empty:
-            items = []
-            for _, row in strength_df.iterrows():
-                items.append({
-                    'code': row['stock_code'],
-                    'name': row['stock_name'],
-                    'supertrend': row.get('supertrend', 0),
-                    'vegas': row.get('vegas', 0),
-                    'bollingerbands': row.get('bollingerbands', 0),
-                    'occross': row.get('openclosecross', 0),
-                    'volumeprofile': row.get('volumeprofile', 0),
-                    'er': _compute_er(row['stock_code'], date),
-                    'total': row['strength_score'],
-                })
-            for item in items:
-                item['trend'] = self._get_total_trend(item['code'], item['total'])
-            return items
-        else:
-            return [{'code': c, 'name': code_to_name.get(c, ''), 'er': _compute_er(c, date),
-                     'total': 0, 'trend': 'flat'}
-                    for c in sorted(codes)]
-
-    def _compute_indicators(self, codes: list, date: str):
-        """为指定代码列表补算所有指标（未经过筛选循环，DB中无缓存）"""
-        if not codes:
-            return
-        self.root.after(0, lambda n=len(codes): self.log_result(f"补算 {n} 只股票指标..."))
-        for hcode in codes:
-            supertrend._get_st_signal(hcode, date)
-            vegas.get_vegas_value(hcode, date)
-            bollingerband.get_bb_value(hcode, date)
-            occross.get_occ_value(hcode, date)
-            vp_slope.get_vp_value(hcode, date)
-
-    def _compute_total_for_date(self, stock_code: str, date: str) -> int:
-        """计算某股票在指定日期的5指标总分（优先读缓存，未命中则计算并缓存）"""
-        st_val = round(supertrend._get_st_signal(stock_code, date) or 0)
-        vegas_val = vegas.get_vegas_value(stock_code, date) or 0
-        bb_val = bollingerband.get_bb_value(stock_code, date) or 0
-        occ_val = occross.get_occ_value(stock_code, date) or 0
-        vp_val = vp_slope.get_vp_value(stock_code, date) or 0
-        return st_val + vegas_val + bb_val + occ_val + vp_val
-
-    def _get_total_trend(self, stock_code: str, current_total: int) -> str:
-        """根据最近两个交易日总分升降返回 'up' / 'down' / 'flat'"""
-        dates = get_latest_trading_dates(stock_code, 2)
-        if len(dates) < 2:
-            return 'flat'
-
-        prev_total = self._compute_total_for_date(stock_code, dates[1])
-        if current_total > prev_total:
-            return 'up'
-        if current_total < prev_total:
-            return 'down'
-        return 'flat'
+        self.log_result(f"查询 {stock_code} {item['name']}：总分 {item['total']}")
 
     def on_filter(self):
         """
@@ -1278,59 +1016,24 @@ class StockFilterGUI:
         def run():
             try:
                 date = get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
-                all_codes = [code for code, name in self.stock_list]
-                code_to_name = {code: name for code, name in self.stock_list}
 
-                # 读取持仓
-                holding_codes = set(get_holding_codes())
+                def progress(message):
+                    self.root.after(0, self.log_result, message)
 
-                # 按前缀分组（扣除持仓）
-                stock_codes = [c for c in all_codes if c.startswith('60') and c not in holding_codes]
-                etf_codes = [c for c in all_codes if c.startswith('5') and c not in holding_codes]
-                holding_list = [c for c in all_codes if c in holding_codes]
-
-                self.root.after(0, lambda: self.log_result(
-                    f"分组: 股票 {len(stock_codes)} 只, ETF {len(etf_codes)} 只, 持仓 {len(holding_list)} 只"))
-
-                # === 股票筛选（60开头，扣除持仓）===
-                self.root.after(0, lambda: self.log_result("=== 股票筛选开始 ==="))
-                stock_filtered = self._run_filter_pipeline(stock_codes, active_filters, date, '股票')
-                stock_items = self._score_and_build_items(stock_filtered, date, code_to_name)
-
-                # === ETF筛选（5开头，扣除持仓）===
-                self.root.after(0, lambda: self.log_result("=== ETF筛选开始 ==="))
-                etf_filtered = self._run_filter_pipeline(etf_codes, active_filters, date, 'ETF')
-                etf_items = self._score_and_build_items(etf_filtered, date, code_to_name)
-
-                # === 持仓股票计算（不筛选，直接计算指标）===
-                self.root.after(0, lambda: self.log_result("=== 持仓计算开始 ==="))
-                if holding_list:
-                    self._compute_indicators(holding_list, date)
-                    holding_items = self._score_and_build_items(holding_list, date, code_to_name)
-                    self._mark_stop_loss(holding_items)
-                else:
-                    holding_items = []
-
-                # === 历史（已平仓）股票计算（扣除持仓）===
-                self.root.after(0, lambda: self.log_result("=== 历史(已平仓)计算开始 ==="))
-                closed_codes = migrate_trades.get_closed_position_codes()
-                history_codes = [c for c in closed_codes
-                                 if c not in holding_codes and c in code_to_name]
-                if history_codes:
-                    self._compute_indicators(history_codes, date)
-                    history_items = self._score_and_build_items(history_codes, date, code_to_name)
-                else:
-                    history_items = []
+                result = screening.run_screening(
+                    self.stock_list, active_filters, date, progress)
 
                 # 更新结果
-                self.stock_filtered = stock_items
-                self.etf_filtered = etf_items
-                self.holding_list = holding_items
-                self.history_list = history_items
+                self.stock_filtered = result['stock']
+                self.etf_filtered = result['etf']
+                self.holding_list = result['holding']
+                self.history_list = result['history']
                 self.root.after(0, self.update_result_list)
-                self.root.after(0, lambda: self.log_result(
-                    f"筛选完成！股票 {len(stock_items)} 只, ETF {len(etf_items)} 只, "
-                    f"持仓 {len(holding_items)} 只, 历史 {len(history_items)} 只"))
+                self.root.after(0, self.log_result,
+                                f"筛选完成！股票 {len(result['stock'])} 只, "
+                                f"ETF {len(result['etf'])} 只, "
+                                f"持仓 {len(result['holding'])} 只, "
+                                f"历史 {len(result['history'])} 只")
 
                 # === 每日策略（第六个 tab）：筛选流程末端调用 ==="
                 self.root.after(0, lambda: self.log_result("=== 每日策略计算开始 ==="))
