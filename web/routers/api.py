@@ -12,6 +12,13 @@ from web.schemas import TradeBuyRequest, TradeSellRequest
 router = APIRouter(prefix='/api', tags=['trading'])
 
 
+@router.get('/holdings-history')
+def get_holdings_history():
+    """从缓存加载持仓与历史（已平仓）股票指标，供页面启动时展示。"""
+    holding, history = screening.load_startup_holdings_history()
+    return {'holding': holding, 'history': history}
+
+
 @router.get('/query/{code}')
 def query_stock(code: str, date: Optional[str] = Query(default=None)):
     """查询单只股票指标与总分。"""

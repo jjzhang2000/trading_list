@@ -1,0 +1,817 @@
+'use strict';
+
+/* 股票筛选系统 Web 前端（版面对齐 list_gui.py） */
+
+const API_BASE = new URL('.', location.href).pathname;
+
+const STANDARD_COLUMNS = [
+    { key: 'code', label: '代码', align: 'center', width: '60px' },
+    { key: 'name', label: '股票', align: 'left', width: '90px' },
+    { key: 'supertrend', label: 'ST', align: 'center', width: '55px' },
+    { key: 'vegas', label: 'Vegas', align: 'center', width: '55px' },
+    { key: 'bollingerbands', label: 'BB', align: 'center', width: '55px' },
+    { key: 'occross', label: 'OCC', align: 'center', width: '55px' },
+    { key: 'volumeprofile', label: 'VP', align: 'center', width: '55px' },
+    { key: 'er', label: 'ER', align: 'center', width: '55px' },
+    { key: 'total', label: '总分', align: 'center', width: '55px' },
+];
+
+const DAILY_COLUMNS = [
+    { key: 'code', label: '代码', align: 'center', width: '70px' },
+    { key: 'name', label: '名称', align: 'left', width: '90px' },
+    { key: 'close', label: '收盘', align: 'right', width: '70px' },
+    { key: 'bias', label: '乖离率', align: 'right', width: '70px' },
+    { key: 'streak', label: '连续牛势', align: 'center', width: '70px' },
+    { key: 'atr', label: 'ATR14', align: 'right', width: '70px' },
+    { key: 'stop', label: '建议止损位', align: 'right', width: '90px' },
+];
+
+const TABS = [
+    { key: 'stock', label: '股票' },
+    { key: 'etf', label: 'ETF' },
+    { key: 'holding', label: '持仓' },
+    { key: 'history', label: '历史' },
+    { key: 'query', label: '查询' },
+    { key: 'daily', label: '每日策略' },
+];
+
+const STATUS_TEXT = {
+    queued: '排队中',
+    running: '运行中',
+    cancelling: '正在取消',
+    succeeded: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+};
+
+const JOB_LABEL = {
+    screen: '筛选任务',
+    'data-update': '数据更新',
+    'daily-strategy': '每日策略',
+};
+
+const state = {
+    items: { stock: [], etf: [], holding: [], history: [], query: [] },
+    daily: null,
+    screenDate: null,
+    activeTab: 'stock',
+    selected: null,
+    job: { id: null, active: false, timer: null, logJobId: null, logCount: 0 },
+    scoreChart: null,
+    toastTimer: null,
+};
+
+function $(selector, root = document) {
+    return root.querySelector(selector);
+}
+
+function $all(selector, root = document) {
+    return Array.from(root.querySelectorAll(selector));
+}
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+function fmtInt(value) {
+    return (value === null || value === undefined || value === '') ? '--' : String(value);
+}
+
+function fmtEr(value) {
+    return (typeof value === 'number' && isFinite(value)) ? (value * 100).toFixed(1) : '--';
+}
+
+function fmtNum(value, digits = 2) {
+    return (typeof value === 'number' && isFinite(value)) ? value.toFixed(digits) : '--';
+}
+
+function fmtAmount(value) {
+    const num = Number(value);
+    if (!isFinite(num)) return '--';
+    return num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function pad2(value) {
+    return String(value).padStart(2, '0');
+}
+
+function nowTime() {
+    const d = new Date();
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+function toast(message, type = 'info') {
+    const el = $('#toast');
+    el.textContent = message;
+    el.className = `toast show ${type}`;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { el.className = 'toast'; }, 3600);
+}
+
+/* ---------- 日志区 ---------- */
+
+function appendLogLine(line) {
+    const el = $('#job-logs');
+    el.textContent += (el.textContent ? '\n' : '') + line;
+    el.scrollTop = el.scrollHeight;
+}
+
+function appendRawLog(log) {
+    const time = (log.time || '').replace('T', ' ').slice(11, 19);
+    appendLogLine(`[${time}] ${log.message}`);
+}
+
+function appendLog(message) {
+    appendLogLine(`[${nowTime()}] ${message}`);
+}
+
+function resetJobLogs(jobId) {
+    state.job.logJobId = jobId;
+    state.job.logCount = 0;
+    $('#job-logs').textContent = '';
+}
+
+async function apiFetch(path, options = {}) {
+    const opts = { ...options };
+    opts.headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+
+    const res = await fetch(API_BASE + path, opts);
+    const text = await res.text();
+    let data = null;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch (e) {
+            data = text;
+        }
+    }
+
+    if (!res.ok) {
+        let message = `请求失败 (${res.status})`;
+        const detail = data && data.detail;
+        if (typeof detail === 'string') {
+            message = detail;
+        } else if (detail && typeof detail === 'object') {
+            message = detail.message || JSON.stringify(detail);
+        } else if (typeof data === 'string' && data) {
+            message = data;
+        }
+        const err = new Error(message);
+        err.status = res.status;
+        err.data = data;
+        throw err;
+    }
+    return data;
+}
+
+/* ---------- 表格 ---------- */
+
+function makeTable(columns) {
+    const table = document.createElement('table');
+    table.className = 'data-table';
+
+    const thead = document.createElement('thead');
+    const tr = document.createElement('tr');
+    columns.forEach((col) => {
+        const th = document.createElement('th');
+        th.textContent = col.label;
+        if (col.width) th.style.width = col.width;
+        tr.appendChild(th);
+    });
+    thead.appendChild(tr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    table.appendChild(tbody);
+    return table;
+}
+
+function buildTables() {
+    TABS.forEach((def) => {
+        const page = $(`#tab-${def.key}`);
+        if (def.key === 'daily') {
+            page.appendChild(makeTable(DAILY_COLUMNS));
+            return;
+        }
+        page.appendChild(makeTable(STANDARD_COLUMNS));
+    });
+}
+
+function renderStandardTab(tabKey) {
+    const tbody = $(`#tab-${tabKey} tbody`);
+    const items = state.items[tabKey] || [];
+
+    if (!items.length) {
+        tbody.innerHTML = '';
+        return;
+    }
+
+    tbody.innerHTML = items.map((item, index) => {
+        const trend = item.trend || 'flat';
+        const classes = [`trend-${trend}`];
+        if (item.stop_loss) classes.push('row-stop-loss');
+        if (state.selected && state.selected.tab === tabKey && state.selected.index === index) {
+            classes.push('selected');
+        }
+        return `<tr data-tab="${tabKey}" data-index="${index}" class="${classes.join(' ')}">
+            <td class="center">${escapeHtml(item.code)}</td>
+            <td>${escapeHtml(item.name)}</td>
+            <td class="center">${fmtInt(item.supertrend)}</td>
+            <td class="center">${fmtInt(item.vegas)}</td>
+            <td class="center">${fmtInt(item.bollingerbands)}</td>
+            <td class="center">${fmtInt(item.occross)}</td>
+            <td class="center">${fmtInt(item.volumeprofile)}</td>
+            <td class="center">${fmtEr(item.er)}</td>
+            <td class="center total">${fmtInt(item.total)}</td>
+        </tr>`;
+    }).join('');
+}
+
+function renderAllStandardTabs() {
+    ['stock', 'etf', 'holding', 'history', 'query'].forEach(renderStandardTab);
+}
+
+function renderDaily() {
+    const statusEl = $('#daily-status');
+    const tbody = $('#tab-daily tbody');
+    const result = state.daily;
+
+    if (!result) {
+        statusEl.className = 'daily-status';
+        statusEl.textContent = '尚未运行每日策略';
+        tbody.innerHTML = '';
+        return;
+    }
+
+    if (result.error) {
+        statusEl.className = 'daily-status error';
+        statusEl.textContent = result.error;
+        tbody.innerHTML = '';
+        return;
+    }
+
+    const isBull = result.regime === '牛';
+    let text = `基准日期 ${result.target}  |  沪深300 收盘 ${fmtNum(result.bench_close)} / SMA60 ${fmtNum(result.bench_ma)}  →  ${isBull ? '牛市' : '熊市'}`;
+    const candidates = result.candidates || [];
+    if (isBull) {
+        text += `  |  候选 ${candidates.length} 只（可计算指标 ${fmtInt(result.total_valid)} / 五指标合力 ${fmtInt(result.five_ok)} / 连续牛势≥10日 ${fmtInt(result.streak_ok)}）`;
+    } else {
+        text += '  |  空仓，不开新仓';
+    }
+    statusEl.className = 'daily-status';
+    statusEl.textContent = text;
+
+    if (!candidates.length) {
+        tbody.innerHTML = '';
+        return;
+    }
+
+    tbody.innerHTML = candidates.map((row) => `<tr>
+        <td class="center">${escapeHtml(row.code)}</td>
+        <td>${escapeHtml(row.name)}</td>
+        <td class="right">${fmtNum(row.close)}</td>
+        <td class="right">${fmtNum(row.bias * 100)}%</td>
+        <td class="center">${fmtInt(row.streak)}</td>
+        <td class="right">${fmtNum(row.atr)}</td>
+        <td class="right">${fmtNum(row.stop)}</td>
+    </tr>`).join('');
+}
+
+/* ---------- 标签页 ---------- */
+
+function switchTab(tabKey) {
+    state.activeTab = tabKey;
+    $all('#tabs button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === tabKey);
+    });
+    $all('.tab-page').forEach((page) => {
+        page.classList.toggle('active', page.id === `tab-${tabKey}`);
+    });
+}
+
+function setupTabs() {
+    $all('#tabs button').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+}
+
+/* ---------- 总分趋势图 ---------- */
+
+function initScoreChart() {
+    state.scoreChart = echarts.init($('#score-chart'));
+    state.scoreChart.clear();
+    window.addEventListener('resize', () => {
+        if (state.scoreChart) state.scoreChart.resize();
+    });
+}
+
+function renderEmptyChart(text) {
+    const chart = state.scoreChart;
+    if (!chart) return;
+    chart.clear();
+    chart.setOption({
+        title: {
+            text,
+            left: 'center',
+            top: 'middle',
+            textStyle: { color: '#666666', fontSize: 12, fontWeight: 'normal' },
+        },
+    });
+}
+
+function showScoreHistory(item) {
+    const chart = state.scoreChart;
+    const title = `${item.code} ${item.name || ''}`.trim();
+    if (!chart) return;
+
+    chart.showLoading({
+        text: '加载中...',
+        color: '#0078d7',
+        textColor: '#333333',
+        maskColor: 'rgba(255, 255, 255, 0.7)',
+    });
+
+    apiFetch(`api/score-history/${encodeURIComponent(item.code)}?days=30`)
+        .then((data) => {
+            if (!state.selected || state.selected.item.code !== item.code) return;
+            const points = data.points || [];
+            if (!points.length) {
+                renderEmptyChart('暂无历史数据');
+                return;
+            }
+            chart.clear();
+            chart.setOption({
+                animation: false,
+                title: {
+                    text: title,
+                    left: 6,
+                    top: 2,
+                    textStyle: { color: '#000000', fontSize: 11, fontWeight: 'normal' },
+                },
+                grid: { left: 44, right: 16, top: 26, bottom: 34 },
+                tooltip: {
+                    trigger: 'axis',
+                    backgroundColor: '#ffffff',
+                    borderColor: '#a0a0a0',
+                    textStyle: { color: '#000000', fontSize: 12 },
+                },
+                xAxis: {
+                    type: 'category',
+                    data: points.map((p) => p.date.slice(5)),
+                    axisLabel: { color: '#333333', fontSize: 10, rotate: 30 },
+                    axisLine: { lineStyle: { color: '#a0a0a0' } },
+                    axisTick: { lineStyle: { color: '#a0a0a0' } },
+                },
+                yAxis: {
+                    type: 'value',
+                    axisLabel: { color: '#333333', fontSize: 11 },
+                    axisLine: { show: true, lineStyle: { color: '#a0a0a0' } },
+                    axisTick: { show: true, lineStyle: { color: '#a0a0a0' } },
+                    splitLine: { lineStyle: { color: '#e4e4e4' } },
+                },
+                series: [{
+                    type: 'line',
+                    data: points.map((p) => p.total),
+                    showSymbol: true,
+                    symbolSize: 3,
+                    lineStyle: { width: 1.5, color: '#2b7de9' },
+                    itemStyle: { color: '#2b7de9' },
+                    markLine: {
+                        silent: true,
+                        symbol: 'none',
+                        label: { show: false },
+                        data: [{ yAxis: 0, lineStyle: { color: '#999999', type: 'dashed' } }],
+                    },
+                }],
+            });
+        })
+        .catch((err) => {
+            if (!state.selected || state.selected.item.code !== item.code) return;
+            renderEmptyChart('暂无数据');
+            appendLog(`计算 ${item.code} 指标总分历史失败: ${err.message}`);
+        })
+        .finally(() => {
+            chart.hideLoading();
+        });
+}
+
+/* ---------- 行选择 / K线 ---------- */
+
+function selectRow(tabKey, index, openKline) {
+    const item = state.items[tabKey] && state.items[tabKey][index];
+    if (!item) return;
+
+    state.selected = { tab: tabKey, index, item };
+
+    $all('.data-table tbody tr.selected').forEach((tr) => tr.classList.remove('selected'));
+    const row = $(`#tab-${tabKey} tbody tr[data-index="${index}"]`);
+    if (row) row.classList.add('selected');
+
+    showScoreHistory(item);
+    if (openKline) openKlineWindow(item);
+}
+
+function openKlineWindow(item) {
+    const url = `kline.html?code=${encodeURIComponent(item.code)}&name=${encodeURIComponent(item.name || '')}`;
+    // 与桌面端 KLineWindow 一致：复用单个 1000x700 的独立窗口
+    window.open(url, 'kline_window', 'width=1000,height=700,resizable=yes,scrollbars=yes');
+}
+
+function setupRowEvents() {
+    const body = $('.tab-body');
+
+    body.addEventListener('click', (event) => {
+        const tr = event.target.closest('tr[data-tab]');
+        if (!tr) return;
+        selectRow(tr.dataset.tab, Number(tr.dataset.index), true);
+    });
+
+    body.addEventListener('dblclick', (event) => {
+        const tr = event.target.closest('tr[data-tab]');
+        if (!tr) return;
+        const item = state.items[tr.dataset.tab] &&
+            state.items[tr.dataset.tab][Number(tr.dataset.index)];
+        if (item) openKlineWindow(item);
+    });
+
+    body.addEventListener('contextmenu', (event) => {
+        const tr = event.target.closest('tr[data-tab]');
+        if (!tr) return;
+        const tabKey = tr.dataset.tab;
+        if (!['stock', 'etf', 'holding', 'history'].includes(tabKey)) return;
+
+        event.preventDefault();
+        const index = Number(tr.dataset.index);
+        selectRow(tabKey, index, true);
+
+        const item = state.items[tabKey][index];
+        if (!item) return;
+        showContextMenu(event.clientX, event.clientY, tabKey === 'holding' ? 'sell' : 'buy', item);
+    });
+
+    document.addEventListener('click', hideContextMenu);
+    document.addEventListener('scroll', hideContextMenu, true);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') hideContextMenu();
+    });
+}
+
+function showContextMenu(x, y, action, item) {
+    const menu = $('#context-menu');
+    const label = action === 'sell' ? '卖出' : '买入';
+    menu.innerHTML = `<button data-action="${action}">${label}</button>`;
+    menu.hidden = false;
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+
+    const rect = menu.getBoundingClientRect();
+    if (x + rect.width > window.innerWidth - 4) menu.style.left = `${x - rect.width}px`;
+    if (y + rect.height > window.innerHeight - 4) menu.style.top = `${y - rect.height}px`;
+
+    menu.onclick = (event) => {
+        const btn = event.target.closest('button');
+        if (!btn) return;
+        event.stopPropagation();
+        hideContextMenu();
+        if (btn.dataset.action === 'buy') buyStock(item);
+        else sellStock(item);
+    };
+}
+
+function hideContextMenu() {
+    const menu = $('#context-menu');
+    if (menu) menu.hidden = true;
+}
+
+async function buyStock(item) {
+    const ok = confirm(
+        `确认按最新收盘价买入 ${item.code} ${item.name}？\n数量: 100，将记录到 40 账户。`
+    );
+    if (!ok) return;
+    try {
+        const res = await apiFetch('api/trades/buy', {
+            method: 'POST',
+            body: JSON.stringify({ code: item.code, account: '40', quantity: 100 }),
+        });
+        const msg = `已记录临时买入 ${item.code} ${item.name}：${res.count} 条，买入价格 ${res.price}`;
+        appendLog(msg);
+        toast(msg, 'success');
+    } catch (err) {
+        appendLog(`记录买入失败: ${err.message}`);
+        toast(`记录买入失败：${err.message}`, 'error');
+    }
+}
+
+async function sellStock(item) {
+    const ok = confirm(
+        `确认按最新收盘价卖出 ${item.code} ${item.name}？\n将在交易流水中记录临时卖出交易。`
+    );
+    if (!ok) return;
+    try {
+        const res = await apiFetch('api/trades/sell', {
+            method: 'POST',
+            body: JSON.stringify({ code: item.code }),
+        });
+        const msg = `已记录临时卖出 ${item.code} ${item.name}：${res.count} 条，卖出价格 ${res.price}`;
+        appendLog(msg);
+        toast(msg, 'success');
+    } catch (err) {
+        appendLog(`记录卖出失败: ${err.message}`);
+        toast(`记录卖出失败：${err.message}`, 'error');
+    }
+}
+
+/* ---------- 查询 ---------- */
+
+async function onQuery() {
+    const input = $('#query-code');
+    const code = input.value.trim();
+    if (!code) {
+        toast('请输入股票代码', 'warning');
+        input.focus();
+        return;
+    }
+
+    try {
+        const item = await apiFetch(`api/query/${encodeURIComponent(code)}`);
+        const list = state.items.query;
+        const index = list.findIndex((row) => row.code === item.code);
+        if (index >= 0) list[index] = item;
+        else list.push(item);
+
+        renderStandardTab('query');
+        switchTab('query');
+        appendLog(`查询 ${item.code} ${item.name}：总分 ${item.total}`);
+    } catch (err) {
+        appendLog(`查询失败: ${err.message}`);
+        toast(err.message, 'error');
+    }
+}
+
+/* ---------- 长任务 ---------- */
+
+function renderJob(job) {
+    $('#job-title').textContent = `${JOB_LABEL[job.type] || job.type} · ${job.job_id.slice(0, 8)}`;
+
+    const statusEl = $('#job-status');
+    statusEl.textContent = STATUS_TEXT[job.status] || job.status;
+    statusEl.className = `job-status ${job.status}`;
+
+    const busy = ['queued', 'running', 'cancelling'].includes(job.status);
+    $('#job-head').hidden = !busy;
+    $('#progress-wrap').hidden = !busy;
+    $('#log-area').classList.toggle('has-job', busy);
+    $('#btn-cancel').hidden = !busy;
+
+    const progress = job.progress || {};
+    const percent = Number(progress.percent) || 0;
+    $('#progress-bar').style.width = `${Math.min(Math.max(percent, 0), 100)}%`;
+
+    let progressText = progress.message || STATUS_TEXT[job.status] || '';
+    if (progress.total) {
+        progressText = `${progress.current}/${progress.total} (${percent}%) ${progressText}`.trim();
+    }
+    $('#progress-text').textContent = progressText;
+
+    const logs = job.logs || [];
+    if (state.job.logJobId !== job.job_id || logs.length < state.job.logCount) {
+        resetJobLogs(job.job_id);
+    }
+    for (let i = state.job.logCount; i < logs.length; i++) {
+        appendRawLog(logs[i]);
+    }
+    state.job.logCount = logs.length;
+}
+
+function beginTracking(jobId) {
+    state.job.id = jobId;
+    state.job.active = true;
+    if (state.job.timer) {
+        clearTimeout(state.job.timer);
+        state.job.timer = null;
+    }
+    resetJobLogs(jobId);
+    $('#job-head').hidden = false;
+    $('#progress-wrap').hidden = false;
+    $('#log-area').classList.add('has-job');
+    $('#btn-cancel').hidden = false;
+    $('#progress-bar').style.width = '0%';
+    pollJob();
+}
+
+async function pollJob() {
+    if (!state.job.id) return;
+    try {
+        const job = await apiFetch(
+            `api/jobs/${state.job.id}?include_result=true&include_logs=true`
+        );
+        renderJob(job);
+
+        if (['queued', 'running', 'cancelling'].includes(job.status)) {
+            state.job.timer = setTimeout(pollJob, 1000);
+        } else {
+            state.job.active = false;
+            state.job.timer = null;
+            handleJobFinished(job);
+        }
+    } catch (err) {
+        state.job.timer = setTimeout(pollJob, 3000);
+    }
+}
+
+function handleJobFinished(job) {
+    if (job.status === 'succeeded') {
+        if (job.type === 'screen' && job.result) {
+            applyScreenResult(job.result);
+            switchTab('stock');
+            const counts = job.result.counts || {};
+            toast(
+                `筛选完成：股票 ${counts.stock || 0} 只，ETF ${counts.etf || 0} 只，` +
+                `持仓 ${counts.holding || 0} 只，历史 ${counts.history || 0} 只`,
+                'success'
+            );
+            // 与桌面端一致：筛选结束后自动执行每日策略
+            startJob('daily-strategy');
+        } else if (job.type === 'daily-strategy' && job.result) {
+            state.daily = job.result;
+            renderDaily();
+            switchTab('daily');
+            toast('每日策略计算完成', 'success');
+        } else if (job.type === 'data-update' && job.result) {
+            toast(
+                `数据更新完成：成功 ${job.result.success} 只，失败 ${job.result.fail} 只`,
+                'success'
+            );
+        }
+    } else if (job.status === 'failed') {
+        toast(`任务失败：${job.error || '未知错误'}`, 'error');
+    } else if (job.status === 'cancelled') {
+        toast('任务已取消', 'warning');
+    }
+}
+
+async function startJob(kind) {
+    if (state.job.active) {
+        toast('已有长任务在运行，请等待完成或先取消', 'warning');
+        return;
+    }
+
+    let body = {};
+    if (kind === 'screen') {
+        const filters = $all('input[data-filter]')
+            .filter((cb) => cb.checked)
+            .map((cb) => cb.dataset.filter);
+        if (!filters.length) {
+            toast('请至少选择一个筛选器', 'warning');
+            return;
+        }
+        body = { filters };
+    }
+
+    try {
+        const job = await apiFetch(`api/jobs/${kind}`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+        });
+        beginTracking(job.job_id);
+    } catch (err) {
+        toast(err.message, 'error');
+        const detail = err.data && err.data.detail;
+        if (err.status === 409 && detail && detail.active_job_id) {
+            beginTracking(detail.active_job_id);
+        }
+    }
+}
+
+async function cancelJob() {
+    if (!state.job.id) return;
+    try {
+        const job = await apiFetch(`api/jobs/${state.job.id}/cancel`, { method: 'POST' });
+        renderJob(job);
+        toast('已请求取消任务', 'warning');
+    } catch (err) {
+        toast(err.message, 'error');
+    }
+}
+
+function applyScreenResult(result) {
+    if (!result) return;
+    state.items.stock = result.stock || [];
+    state.items.etf = result.etf || [];
+    state.items.holding = result.holding || [];
+    state.items.history = result.history || [];
+    state.screenDate = result.date || null;
+    ['stock', 'etf', 'holding', 'history'].forEach(renderStandardTab);
+}
+
+async function loadStartupHoldings() {
+    try {
+        const data = await apiFetch('api/holdings-history');
+        if (state.items.holding.length || state.items.history.length) return;
+        state.items.holding = data.holding || [];
+        state.items.history = data.history || [];
+        renderStandardTab('holding');
+        renderStandardTab('history');
+    } catch (e) {
+        /* 缓存数据不可用时保持空表 */
+    }
+}
+
+async function restoreLastJobs() {
+    try {
+        const data = await apiFetch('api/jobs?limit=20');
+        const jobs = data.jobs || [];
+
+        const active = jobs.find((job) =>
+            ['queued', 'running', 'cancelling'].includes(job.status));
+        if (active) beginTracking(active.job_id);
+
+        const screenJob = jobs.find((job) => job.type === 'screen' && job.status === 'succeeded');
+        if (screenJob && screenJob.result_available) {
+            try {
+                const res = await apiFetch(`api/jobs/${screenJob.job_id}/result`);
+                applyScreenResult(res.result);
+            } catch (e) {
+                /* 历史结果不可用时忽略 */
+            }
+        }
+
+        const dailyJob = jobs.find((job) =>
+            job.type === 'daily-strategy' && job.status === 'succeeded');
+        if (dailyJob && dailyJob.result_available) {
+            try {
+                const res = await apiFetch(`api/jobs/${dailyJob.job_id}/result`);
+                state.daily = res.result;
+                renderDaily();
+            } catch (e) {
+                /* 历史结果不可用时忽略 */
+            }
+        }
+    } catch (e) {
+        /* 首次部署或服务重启后无任务时静默 */
+    }
+}
+
+/* ---------- 交易统计 ---------- */
+
+async function refreshTradeStats() {
+    try {
+        const data = await apiFetch('api/trades/stats');
+        const accounts = data.accounts || [];
+        const tbody = $('#trade-stats-body');
+
+        tbody.innerHTML = accounts.length ? accounts.map((row) => `<tr>
+            <td>${escapeHtml(row.account)}</td>
+            <td>${fmtAmount(row.transfer_in)}</td>
+            <td>${fmtAmount(row.transfer_out)}</td>
+            <td>${fmtAmount(row.net_invest)}</td>
+            <td class="${row.realized_pnl < 0 ? 'negative' : ''}">${fmtAmount(row.realized_pnl)}</td>
+            <td>${fmtAmount(row.market_value)}</td>
+            <td class="${row.floating_pnl < 0 ? 'negative' : ''}">${fmtAmount(row.floating_pnl)}</td>
+        </tr>`).join('') : '';
+
+        appendLog(`交易盈亏统计完成，共 ${accounts.length} 个账户`);
+    } catch (err) {
+        appendLog(`交易盈亏统计失败: ${err.message}`);
+        toast(`交易盈亏统计失败：${err.message}`, 'error');
+    }
+}
+
+function unsupportedAction(name) {
+    const msg = `${name} 在 Web 端暂未开放，请使用桌面版操作`;
+    appendLog(msg);
+    toast(msg, 'warning');
+}
+
+/* ---------- 初始化 ---------- */
+
+function setupButtons() {
+    $('#btn-update').addEventListener('click', () => startJob('data-update'));
+    $('#btn-init').addEventListener('click', () => unsupportedAction('初始化数据库'));
+    $('#btn-migrate').addEventListener('click', () => unsupportedAction('迁移交易流水'));
+    $('#btn-stats').addEventListener('click', refreshTradeStats);
+    $('#btn-screen').addEventListener('click', () => startJob('screen'));
+    $('#btn-query').addEventListener('click', onQuery);
+    $('#btn-cancel').addEventListener('click', cancelJob);
+
+    $('#query-code').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') onQuery();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    buildTables();
+    setupTabs();
+    setupRowEvents();
+    setupButtons();
+    initScoreChart();
+    renderAllStandardTabs();
+    renderDaily();
+    loadStartupHoldings().then(restoreLastJobs);
+});

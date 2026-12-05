@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>股票筛选系统</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="app">
+        <section class="group">
+            <span class="group-title">数据操作</span>
+            <div class="top-body">
+                <div class="button-column">
+                    <button id="btn-update">提取股票数据</button>
+                    <button id="btn-init">初始化数据库</button>
+                </div>
+                <div class="log-area" id="log-area">
+                    <div class="log-head" id="job-head" hidden>
+                        <span class="job-title" id="job-title"></span>
+                        <span class="job-status" id="job-status"></span>
+                        <span class="progress-text" id="progress-text"></span>
+                        <button id="btn-cancel" class="small" hidden>取消任务</button>
+                    </div>
+                    <div class="progress" id="progress-wrap" hidden>
+                        <div class="progress-bar" id="progress-bar"></div>
+                    </div>
+                    <pre class="log-text" id="job-logs"></pre>
+                </div>
+            </div>
+        </section>
+
+        <section class="group">
+            <span class="group-title">交易</span>
+            <div class="trade-body">
+                <div class="button-column">
+                    <button id="btn-migrate">迁移交易流水</button>
+                    <button id="btn-stats">交易盈亏统计</button>
+                </div>
+                <div class="trade-stats-wrap">
+                    <table class="trade-table">
+                        <thead>
+                            <tr>
+                                <th>账户</th>
+                                <th>银行-&gt;证券</th>
+                                <th>证券-&gt;银行</th>
+                                <th>净投入</th>
+                                <th>已平仓盈亏</th>
+                                <th>持仓估值</th>
+                                <th>持仓浮盈</th>
+                            </tr>
+                        </thead>
+                        <tbody id="trade-stats-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section class="group filter-group">
+            <span class="group-title">筛选器</span>
+            <div class="filter-body">
+                <div class="filter-options">
+                    <label><input type="checkbox" data-filter="supertrend" checked> SuperTrend</label>
+                    <label><input type="checkbox" data-filter="vegas" checked> Vegas</label>
+                    <label><input type="checkbox" data-filter="bollingerband" checked> BollingerBands</label>
+                    <label><input type="checkbox" data-filter="occross" checked> OpenClose Cross</label>
+                    <label><input type="checkbox" data-filter="vp_slope" checked> VolumeProfile</label>
+                </div>
+
+                <div class="filter-actions">
+                    <button id="btn-screen">开始筛选</button>
+                    <div class="query-box">
+                        <input id="query-code" type="text" autocomplete="off">
+                        <button id="btn-query">查询</button>
+                    </div>
+                </div>
+
+                <div class="content-split">
+                    <div class="notebook">
+                        <nav class="tabs" id="tabs">
+                            <button data-tab="stock" class="active">股票</button>
+                            <button data-tab="etf">ETF</button>
+                            <button data-tab="holding">持仓</button>
+                            <button data-tab="history">历史</button>
+                            <button data-tab="query">查询</button>
+                            <button data-tab="daily">每日策略</button>
+                        </nav>
+                        <div class="tab-body">
+                            <div class="tab-page active" id="tab-stock"></div>
+                            <div class="tab-page" id="tab-etf"></div>
+                            <div class="tab-page" id="tab-holding"></div>
+                            <div class="tab-page" id="tab-history"></div>
+                            <div class="tab-page" id="tab-query"></div>
+                            <div class="tab-page" id="tab-daily">
+                                <div class="daily-status" id="daily-status">尚未运行每日策略</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="chart-wrap">
+                        <div id="score-chart"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div class="context-menu" id="context-menu" hidden></div>
+    <div class="toast" id="toast"></div>
+
+    <script src="vendor/echarts.min.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
