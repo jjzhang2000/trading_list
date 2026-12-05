@@ -384,7 +384,8 @@ def update_stock_info(conn, stock_code, df, stock_name=''):
 def update_all_stock_data(stock_list: List[tuple], start_date: str, end_date: str,
                           proxy: Optional[str] = None, max_workers: int = 3,
                           progress_cb=None, incremental_datalen: int = 50,
-                          request_delay: float = 0.2) -> Tuple[int, int, Dict]:
+                          request_delay: float = 0.2,
+                          cancel_cb=None) -> Tuple[int, int, Dict]:
     """
     并发下载所有股票价格数据并写入数据库。
 
@@ -404,6 +405,7 @@ def update_all_stock_data(stock_list: List[tuple], start_date: str, end_date: st
         progress_cb: 进度回调 callback(done, total, success, fail, message)
         incremental_datalen: 增量更新时请求的最近数据条数
         request_delay: 每个线程每完成一只股票后的停顿秒数
+        cancel_cb: 取消检查回调，返回 True 时取消尚未开始的下载任务
     Returns:
         (success_count, fail_count, source_stats)
     """
@@ -457,6 +459,11 @@ def update_all_stock_data(stock_list: List[tuple], start_date: str, end_date: st
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {executor.submit(fetch_one, item): item for item in stock_list}
         for future in as_completed(futures):
+            if cancel_cb and cancel_cb():
+                for pending in futures:
+                    pending.cancel()
+                break
+
             code, name, df, source = future.result()
             source_stats[source] = source_stats.get(source, 0) + 1
 

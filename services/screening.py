@@ -31,17 +31,32 @@ from tech import (
     vegas,
     vp_slope,
 )
+from utils.errors import TaskCancelled
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 ProgressCallback = Optional[Callable[[str], None]]
+StageCallback = Optional[Callable[[int, int, str], None]]
+CancelCheck = Optional[Callable[[], bool]]
 
 
 def _emit(progress_cb: ProgressCallback, message: str) -> None:
     """输出进度信息；未提供回调时静默。"""
     if progress_cb:
         progress_cb(message)
+
+
+def _check_cancel(is_cancelled: CancelCheck) -> None:
+    """取消检查；已请求取消时抛出 TaskCancelled。"""
+    if is_cancelled and is_cancelled():
+        raise TaskCancelled()
+
+
+def _stage(stage_cb: StageCallback, current: int, total: int, message: str) -> None:
+    """更新阶段进度。"""
+    if stage_cb:
+        stage_cb(current, total, message)
 
 
 def get_holding_codes() -> List[str]:
@@ -98,8 +113,18 @@ def get_total_trend(stock_code: str, current_total: int) -> str:
     return 'flat'
 
 
+def get_score_history(stock_code: str, days: int = 30) -> List[dict]:
+    """获取最近 days 个交易日的总分序列（按日期升序）。"""
+    dates = get_latest_trading_dates(stock_code, days)[::-1]
+    return [
+        {'date': d, 'total': compute_total_for_date(stock_code, d)}
+        for d in dates
+    ]
+
+
 def run_filter_pipeline(codes: list, active_filters: list, date: str,
-                        label: str, progress_cb: ProgressCallback = None) -> list:
+                        label: str, progress_cb: ProgressCallback = None,
+                        is_cancelled: CancelCheck = None) -> list:
     """
     对一组代码依次执行所有启用的筛选器，返回通过筛选的代码列表。
 
@@ -115,6 +140,7 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
     if not codes:
         return []
 
+    _check_cancel(is_cancelled)
     if 'supertrend' in active_filters:
         _emit(progress_cb, f"[{label}] SuperTrend筛选 - 输入: {len(codes)}")
         df = supertrend.filter_bullish_stocks(date, stock_codes=codes)
@@ -123,6 +149,7 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
         if not codes:
             return []
 
+    _check_cancel(is_cancelled)
     if 'vegas' in active_filters and codes:
         _emit(progress_cb, f"[{label}] Vegas通道筛选 - 输入: {len(codes)}")
         df = vegas.filter_bullish_stocks(date, codes)
@@ -131,6 +158,7 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
         if not codes:
             return []
 
+    _check_cancel(is_cancelled)
     if 'bollingerband' in active_filters and codes:
         _emit(progress_cb, f"[{label}] 布林带筛选 - 输入: {len(codes)}")
         df = bollingerband.filter_stocks_by_bandwidth(date, codes, threshold=10.0)
@@ -139,6 +167,7 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
         if not codes:
             return []
 
+    _check_cancel(is_cancelled)
     if 'occross' in active_filters and codes:
         _emit(progress_cb, f"[{label}] OCC指标筛选 - 输入: {len(codes)}")
         df = occross.filter_bullish_stocks(date, codes)
@@ -147,6 +176,7 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
         if not codes:
             return []
 
+    _check_cancel(is_cancelled)
     if 'vp_slope' in active_filters and codes:
         _emit(progress_cb, f"[{label}] VP Slope筛选 - 输入: {len(codes)}")
         df = vp_slope.filter_stocks_by_slope(date, codes)
@@ -157,7 +187,8 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
 
 
 def score_and_build_items(codes: list, date: str, code_to_name: dict,
-                          progress_cb: ProgressCallback = None) -> list:
+                          progress_cb: ProgressCallback = None,
+                          is_cancelled: CancelCheck = None) -> list:
     """
     对筛选通过的代码计算趋势强度评分，构建展示用的item列表。
 
@@ -172,24 +203,28 @@ def score_and_build_items(codes: list, date: str, code_to_name: dict,
     if not codes:
         return []
 
+    _check_cancel(is_cancelled)
     _emit(progress_cb, "计算趋势强度评分...")
-    strength_df = trend_score.rank_stocks_by_strength(codes, date)
+    strength_df = trend_score.rank_stocks_by_strength(
+        codes, date, cancel_cb=is_cancelled)
 
     if not strength_df.empty:
         items = []
         for _, row in strength_df.iterrows():
+            _check_cancel(is_cancelled)
             items.append({
                 'code': row['stock_code'],
                 'name': row['stock_name'],
-                'supertrend': row.get('supertrend', 0),
-                'vegas': row.get('vegas', 0),
-                'bollingerbands': row.get('bollingerbands', 0),
-                'occross': row.get('openclosecross', 0),
-                'volumeprofile': row.get('volumeprofile', 0),
+                'supertrend': int(row.get('supertrend', 0) or 0),
+                'vegas': int(row.get('vegas', 0) or 0),
+                'bollingerbands': int(row.get('bollingerbands', 0) or 0),
+                'occross': int(row.get('openclosecross', 0) or 0),
+                'volumeprofile': int(row.get('volumeprofile', 0) or 0),
                 'er': compute_er(row['stock_code'], date),
-                'total': row['strength_score'],
+                'total': int(row['strength_score']),
             })
         for item in items:
+            _check_cancel(is_cancelled)
             item['trend'] = get_total_trend(item['code'], item['total'])
         return items
     else:
@@ -198,12 +233,14 @@ def score_and_build_items(codes: list, date: str, code_to_name: dict,
                 for c in sorted(codes)]
 
 
-def compute_indicators(codes: list, date: str, progress_cb: ProgressCallback = None) -> None:
+def compute_indicators(codes: list, date: str, progress_cb: ProgressCallback = None,
+                       is_cancelled: CancelCheck = None) -> None:
     """为指定代码列表补算所有指标（未经过筛选循环，DB中无缓存）"""
     if not codes:
         return
     _emit(progress_cb, f"补算 {len(codes)} 只股票指标...")
     for hcode in codes:
+        _check_cancel(is_cancelled)
         supertrend._get_st_signal(hcode, date)
         vegas.get_vegas_value(hcode, date)
         bollingerband.get_bb_value(hcode, date)
@@ -333,7 +370,9 @@ def check_vp_pass(stock_code: str, date: str) -> bool:
 
 
 def run_screening(stock_list: list, active_filters: list, date: str,
-                  progress_cb: ProgressCallback = None) -> Dict[str, List[dict]]:
+                  progress_cb: ProgressCallback = None,
+                  stage_cb: StageCallback = None,
+                  is_cancelled: CancelCheck = None) -> Dict[str, List[dict]]:
     """
     执行完整筛选编排：股票、ETF、持仓、历史四组。
 
@@ -341,10 +380,16 @@ def run_screening(stock_list: list, active_filters: list, date: str,
         stock_list: [(代码, 名称), ...]
         active_filters: 启用的筛选器名称列表
         date: 筛选日期
-        progress_cb: 进度回调
+        progress_cb: 日志回调
+        stage_cb: 阶段进度回调 (current, total, message)
+        is_cancelled: 取消检查回调
     Returns:
         {'stock': [...], 'etf': [...], 'holding': [...], 'history': [...]}
     """
+    total_stages = 8
+    _check_cancel(is_cancelled)
+    _stage(stage_cb, 0, total_stages, '准备筛选')
+
     all_codes = [code for code, name in stock_list]
     code_to_name = {code: name for code, name in stock_list}
 
@@ -361,22 +406,33 @@ def run_screening(stock_list: list, active_filters: list, date: str,
 
     # === 股票筛选（60开头，扣除持仓）===
     _emit(progress_cb, "=== 股票筛选开始 ===")
-    stock_filtered = run_filter_pipeline(stock_codes, active_filters, date, '股票', progress_cb)
-    stock_items = score_and_build_items(stock_filtered, date, code_to_name, progress_cb)
+    stock_filtered = run_filter_pipeline(
+        stock_codes, active_filters, date, '股票', progress_cb, is_cancelled)
+    _stage(stage_cb, 1, total_stages, '股票筛选完成')
+    stock_items = score_and_build_items(
+        stock_filtered, date, code_to_name, progress_cb, is_cancelled)
+    _stage(stage_cb, 2, total_stages, '股票评分完成')
 
     # === ETF筛选（5开头，扣除持仓）===
     _emit(progress_cb, "=== ETF筛选开始 ===")
-    etf_filtered = run_filter_pipeline(etf_codes, active_filters, date, 'ETF', progress_cb)
-    etf_items = score_and_build_items(etf_filtered, date, code_to_name, progress_cb)
+    etf_filtered = run_filter_pipeline(
+        etf_codes, active_filters, date, 'ETF', progress_cb, is_cancelled)
+    _stage(stage_cb, 3, total_stages, 'ETF筛选完成')
+    etf_items = score_and_build_items(
+        etf_filtered, date, code_to_name, progress_cb, is_cancelled)
+    _stage(stage_cb, 4, total_stages, 'ETF评分完成')
 
     # === 持仓股票计算（不筛选，直接计算指标）===
     _emit(progress_cb, "=== 持仓计算开始 ===")
     if holding_list:
-        compute_indicators(holding_list, date, progress_cb)
-        holding_items = score_and_build_items(holding_list, date, code_to_name, progress_cb)
+        compute_indicators(holding_list, date, progress_cb, is_cancelled)
+        _stage(stage_cb, 5, total_stages, '持仓指标补算完成')
+        holding_items = score_and_build_items(
+            holding_list, date, code_to_name, progress_cb, is_cancelled)
         mark_stop_loss(holding_items)
     else:
         holding_items = []
+    _stage(stage_cb, 6, total_stages, '持仓计算完成')
 
     # === 历史（已平仓）股票计算（扣除持仓）===
     _emit(progress_cb, "=== 历史(已平仓)计算开始 ===")
@@ -384,10 +440,14 @@ def run_screening(stock_list: list, active_filters: list, date: str,
     history_codes = [c for c in closed_codes
                      if c not in holding_codes and c in code_to_name]
     if history_codes:
-        compute_indicators(history_codes, date, progress_cb)
-        history_items = score_and_build_items(history_codes, date, code_to_name, progress_cb)
+        compute_indicators(history_codes, date, progress_cb, is_cancelled)
+    _stage(stage_cb, 7, total_stages, '历史指标补算完成')
+    if history_codes:
+        history_items = score_and_build_items(
+            history_codes, date, code_to_name, progress_cb, is_cancelled)
     else:
         history_items = []
+    _stage(stage_cb, 8, total_stages, '筛选完成')
 
     return {
         'stock': stock_items,

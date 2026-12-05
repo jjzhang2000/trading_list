@@ -2,9 +2,11 @@
 """
 最小 FastAPI 应用
 
-当前仅提供部署地基：
+当前提供：
     GET /          占位首页
     GET /healthz  数据库可读性 + 最新交易日检查
+    /api/*        短接口（查询、K线、止损、总分历史、交易流水）
+    /api/jobs/*   长任务（筛选、数据更新、每日策略）
 
 Nginx 以 /trading/ 前缀反代并剥离前缀，因此应用内部仍使用根路径。
 """
@@ -19,6 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import DB_PATH
 from data.db import connect_db
+from web.routers.api import router as api_router
+from web.routers.jobs import router as jobs_router
 
 app = FastAPI(
     title='Trading List',
@@ -27,6 +31,9 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+
+app.include_router(api_router)
+app.include_router(jobs_router)
 
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="zh-CN">

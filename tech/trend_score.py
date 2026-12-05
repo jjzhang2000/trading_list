@@ -15,6 +15,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from data.read_data import get_stock_name, get_indicator
+from utils.errors import TaskCancelled
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -59,7 +60,8 @@ def get_stock_score(stock_code: str, date: str) -> Optional[Dict]:
 
 
 def rank_stocks_by_strength(stock_codes: List[str], date: str,
-                            holding_codes: List[str] = None) -> pd.DataFrame:
+                            holding_codes: List[str] = None,
+                            cancel_cb=None) -> pd.DataFrame:
     """
     按5指标总和降序排列
 
@@ -67,6 +69,7 @@ def rank_stocks_by_strength(stock_codes: List[str], date: str,
         stock_codes: 股票代码列表
         date: 日期（YYYY-MM-DD格式）
         holding_codes: 持仓股票代码列表（会在股票名称前加*标记）
+        cancel_cb: 取消检查回调，返回 True 时抛出 TaskCancelled
 
     Returns:
         DataFrame，按 strength_score 降序排列
@@ -79,6 +82,8 @@ def rank_stocks_by_strength(stock_codes: List[str], date: str,
 
     results = []
     for i, code in enumerate(stock_codes):
+        if cancel_cb and cancel_cb():
+            raise TaskCancelled()
         if (i + 1) % 100 == 0:
             logger.info(f"  处理进度: {i + 1}/{len(stock_codes)}")
 
