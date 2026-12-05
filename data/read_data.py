@@ -5,12 +5,15 @@
 提供读取股票数据的函数
 """
 
-import sqlite3
+import os
+import sys
+
 import pandas as pd
 from typing import Optional, List
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-DB_PATH = r'.\data\stock_data.db'
+from data.db import connect_db
 
 
 def get_stock_price_in_range(stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
@@ -29,7 +32,7 @@ def get_stock_price_in_range(stock_code: str, start_date: str, end_date: str) ->
         >>> df = get_stock_price_in_range('600000', '2025-01-01', '2025-03-07')
         >>> print(df.head())
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     
     try:
         query = """
@@ -70,7 +73,7 @@ def get_stock_price_before_date(stock_code: str, end_date: str, limit: int) -> p
         >>> df = get_stock_price_before_date('600000', '2025-03-07', 100)
         >>> print(df.head())
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     
     try:
         query = """
@@ -111,7 +114,7 @@ def get_stock_name(stock_code: str) -> Optional[str]:
         >>> name = get_stock_name('600000')
         >>> print(name)
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     
     try:
         cursor = conn.cursor()
@@ -134,7 +137,7 @@ def get_all_stock_codes() -> List[str]:
         >>> print(f"共有 {len(codes)} 只股票")
         >>> print(codes[:10])
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     cursor = conn.cursor()
     
     try:
@@ -162,7 +165,7 @@ def get_indicator(stock_code: str, date: str, column: str) -> Optional[int]:
     Returns:
         指标值（int，-100到100），不存在返回None
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute(
@@ -185,7 +188,7 @@ def get_latest_indicators(stock_code: str) -> Optional[dict]:
     Returns:
         字典，包含 date 及 5 个指标值（缺失为 None）；无记录返回 None
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute(
@@ -214,7 +217,7 @@ def get_latest_trading_dates(stock_code: str, limit: int = 2) -> List[str]:
     Returns:
         日期字符串列表（YYYY-MM-DD格式），按日期降序排列
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute(
@@ -234,7 +237,7 @@ def get_latest_trading_date() -> Optional[str]:
     Returns:
         最新交易日日期字符串（YYYY-MM-DD格式）；无数据时返回None
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute("SELECT MAX(date) FROM stock_daily")
@@ -255,7 +258,7 @@ def save_indicator(stock_code: str, date: str, column: str, value: int):
         value: int值，会被 clamp 到 [-100, 100]
     """
     value = max(-100, min(100, int(value)))
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute(
@@ -281,7 +284,7 @@ def get_all_stock_codes_with_names() -> List[tuple]:
         >>> for code, name in stocks[:10]:
         >>>     print(f"{code} - {name}")
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db()
     cursor = conn.cursor()
     
     try:

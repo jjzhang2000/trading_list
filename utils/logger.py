@@ -12,8 +12,9 @@ import sys
 import os
 from datetime import datetime
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'logs')
+from config import LOG_DIR
 
 
 def setup_logger(name: str, level: int = logging.INFO) -> logging.Logger:

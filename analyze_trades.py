@@ -36,7 +36,7 @@
 
 import bisect
 import os
-import sqlite3
+import sys
 from collections import defaultdict, deque
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -44,9 +44,10 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-# 数据库路径（相对本文件所在目录）
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'stock_data.db')
-LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from config import DB_PATH, LOG_DIR
+from data.db import connect_db
 
 # 追涨分档边界（买入前 20 日累计涨幅，单位 %）
 PRE_RET_BINS = [-float('inf'), 0, 10, 20, 40, float('inf')]
@@ -67,7 +68,7 @@ def load_trade_events(db_path: str = DB_PATH) -> List[Tuple]:
         [(account, stock_code, trade_date, business_name, trade_price, trade_quantity, amount), ...]
         其中 trade_quantity 保持原始符号（买入为正、卖出为负、红股为正）。
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     try:
         rows = conn.execute(
             """
@@ -92,7 +93,7 @@ def load_trade_events(db_path: str = DB_PATH) -> List[Tuple]:
 
 def load_name_map(db_path: str = DB_PATH) -> Dict[str, str]:
     """读取 stock_info 代码 -> 名称 映射。"""
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     try:
         rows = conn.execute("SELECT stock_code, stock_name FROM stock_info").fetchall()
     finally:
@@ -108,7 +109,7 @@ def load_price_series(db_path: str, codes: List[str]) -> Dict[str, Dict]:
     """
     if not codes:
         return {}
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     try:
         placeholders = ','.join('?' * len(codes))
         rows = conn.execute(

@@ -27,13 +27,13 @@
 
 import argparse
 import math
-import sqlite3
 
 import numpy as np
 import pandas as pd
 import pandas_ta as ta
 
 from analyze_trades import DB_PATH
+from data.db import connect_db
 from tech.supertrend import calculate_supertrend
 from tech.vegas import calculate_vegas
 from tech.bollingerband import calculate_bollinger_band
@@ -51,7 +51,7 @@ AMA_SLOW = 30
 
 def load_ohlc():
     """读取所有 60 开头股票的 OHLC 日线，返回按 code 分组的 dict。"""
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     df = pd.read_sql_query(
         "SELECT stock_code, date, open, high, low, close FROM stock_daily "
         "WHERE stock_code LIKE '60%' ORDER BY stock_code, date",

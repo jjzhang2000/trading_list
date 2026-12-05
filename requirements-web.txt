@@ -1,0 +1,7 @@
+# 服务器 Web 依赖（不含桌面端 pywebview / matplotlib）
+fastapi==0.141.1
+uvicorn==0.52.1
+pandas==2.3.3
+numpy==2.2.6
+pandas-ta==0.4.71b0
+requests==2.34.2

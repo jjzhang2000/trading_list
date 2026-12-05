@@ -18,11 +18,11 @@
 """
 
 import math
-import sqlite3
 
 import pandas as pd
 
 from analyze_trades import DB_PATH
+from data.db import connect_db
 from backtest_five_indicator import load_ohlc, compute_signals
 from backtest_combo_exit import apply_entry
 
@@ -32,7 +32,7 @@ ATR_MULT = 3.0
 
 
 def load_benchmark(code):
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     df = pd.read_sql_query(
         "SELECT date, close FROM stock_daily WHERE stock_code=? ORDER BY date",
         conn, params=(code,),

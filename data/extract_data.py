@@ -7,7 +7,6 @@
 
 import os
 import sys
-import sqlite3
 import time
 import json
 from datetime import datetime, timedelta
@@ -18,12 +17,12 @@ import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from config import DB_PATH
+from data.db import connect_db
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-OUTPUT_DIR = r'.'
-DB_PATH = os.path.join(OUTPUT_DIR, 'data', 'stock_data.db')
 YEARS = 5
 # 额外纳入的指数（指数为点位口径、无前复权处理）
 INDEX_LIST = [
@@ -269,7 +268,7 @@ def create_database(db_path: str):
         os.makedirs(data_dir)
         logger.info(f"创建目录: {data_dir}")
     
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     
     cursor.execute('''
@@ -297,6 +296,7 @@ def create_database(db_path: str):
     ''')
     
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_stock_daily_code_date ON stock_daily(stock_code, date)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_stock_daily_date ON stock_daily(date)')
     
     conn.commit()
     conn.close()
@@ -308,7 +308,7 @@ def insert_data(db_path: str, stock_code: str, df_price: pd.DataFrame):
     if df_price.empty:
         return
     
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     
     price_records = []
@@ -410,7 +410,7 @@ def update_all_stock_data(stock_list: List[tuple], start_date: str, end_date: st
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     create_database(DB_PATH)
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
 
     # 预加载现有股票信息（只读，供各线程判断增量/全量）
     info_map: Dict[str, Dict] = {}
@@ -714,7 +714,7 @@ def main():
     logger.info("数据统计")
     logger.info("=" * 70)
     
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     cursor = conn.cursor()
     
     cursor.execute('SELECT COUNT(*) FROM stock_daily')

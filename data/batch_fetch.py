@@ -5,7 +5,6 @@
 使用新浪财经API批量获取股票数据，提高数据获取效率
 """
 
-import sqlite3
 from datetime import datetime
 from typing import List, Dict
 import time
@@ -15,11 +14,11 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from config import DB_PATH
+from data.db import connect_db
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'stock_data.db')
 
 
 class BatchDataFetcher:
@@ -134,7 +133,7 @@ def update_daily_data_batch(stock_codes: List[str] = None, proxy: str = None):
         logger.warning("未获取到任何实时数据")
         return
     
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     cursor = conn.cursor()
     
     today = datetime.now().strftime('%Y-%m-%d')

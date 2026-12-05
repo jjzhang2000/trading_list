@@ -1,0 +1,36 @@
+[Unit]
+Description=Trading List Web (FastAPI + uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/trading_list
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/srv/trading_list
+Environment=TZ=Asia/Shanghai
+Environment=TRADING_DB_PATH=/srv/trading_list/data/stock_data.db
+Environment=TRADING_LOG_DIR=/srv/trading_list/logs
+
+# 单 worker：任务状态与数据库写入都在进程内串行，避免 SQLite 并发写锁
+ExecStart=/srv/trading_list/venv/bin/uvicorn web.app:app --host 127.0.0.1 --port 8001 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+
+# 服务器总内存 1.6GB，给 Web 进程设上限，避免影响 8000 上的 filelancet
+MemoryHigh=450M
+MemoryMax=600M
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

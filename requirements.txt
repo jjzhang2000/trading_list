@@ -1,6 +1,6 @@
-pandas
-numpy
-pandas-ta
+pandas==2.3.3
+numpy==2.2.6
+pandas-ta==0.4.71b0
 matplotlib
 requests
 pywebview

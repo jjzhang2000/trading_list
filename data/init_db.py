@@ -9,11 +9,12 @@
 """
 
 import os
-import sqlite3
+import sys
 
-# ==================== 配置 ====================
-OUTPUT_DIR = r'.'
-DB_PATH = os.path.join(OUTPUT_DIR, 'data', 'stock_data.db')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from config import DB_PATH
+from data.db import connect_db
 
 
 def init_database():
@@ -39,7 +40,7 @@ def init_database():
         print("数据库不存在，正在创建新数据库...")
     
     # 连接数据库
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect_db(DB_PATH)
     cursor = conn.cursor()
     
     # 删除现有表（如果存在）
@@ -89,6 +90,8 @@ def init_database():
     
     # 创建索引
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_stock_daily_code_date ON stock_daily(stock_code, date)')
+    # 供「最新交易日」查询使用，避免全表扫描
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_stock_daily_date ON stock_daily(date)')
     
     # 创建交易流水表（来自外部Excel，初始化时不清空）
     cursor.execute('''

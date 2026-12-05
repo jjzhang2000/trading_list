@@ -20,19 +20,17 @@
 import os
 import re
 import sys
-import sqlite3
 from typing import List, Optional, Tuple
 
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from config import DB_PATH, EXCEL_PATH
+from data.db import connect_db
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-DB_PATH = os.path.join(os.path.dirname(__file__), 'stock_data.db')
-EXCEL_PATH = r'D:\OneDrive\文档\个人财务\交易流水.xlsx'
 
 # sheet 名与账户标识的映射
 SHEET_ACCOUNTS = [
@@ -43,7 +41,7 @@ SHEET_ACCOUNTS = [
 
 def create_trade_table(db_path: str = DB_PATH):
     """创建交易流水表（幂等）"""
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS trade_records (
@@ -192,7 +190,7 @@ def migrate_trade_records(excel_path: str = EXCEL_PATH, db_path: str = DB_PATH) 
     """
     create_trade_table(db_path)
 
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
 
     inserted_total = 0
@@ -257,7 +255,7 @@ def get_bank_cash_stats(db_path: str = DB_PATH) -> list:
     Returns:
         [{'account': 账户, 'transfer_in': 银行转入, 'transfer_out': 银行转出, 'net_invest': 净投入}, ...]
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -308,7 +306,7 @@ def get_trade_pnl_stats(db_path: str = DB_PATH) -> dict:
         直接累加金额（金额为 0，因此不影响盈亏数值）。等未来出现这类业务实际
         影响盈亏（例如拆股后卖出）时，再补充相应的股数增减逻辑。
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -376,7 +374,7 @@ def get_holding_valuation_stats(db_path: str = DB_PATH) -> dict:
     Returns:
         {账户: {'market_value': 持仓估值, 'cost': 持仓成本, 'floating_pnl': 持仓浮盈}, ...}
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -453,7 +451,7 @@ def get_holding_position_codes(db_path: str = DB_PATH) -> List[str]:
     Returns:
         持仓股票代码列表（按代码升序）
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -486,7 +484,7 @@ def get_closed_position_codes(db_path: str = DB_PATH) -> List[str]:
     Returns:
         已平仓股票代码列表（按代码升序）
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -520,7 +518,7 @@ def get_current_holding_entry(stock_code: str,
     Returns:
         (买入日期, 买入价)；无法确定时返回 None
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         cursor.execute('''
@@ -567,7 +565,7 @@ def add_temp_sell_record(stock_code: str, trade_date: str, close_price: float,
         插入的交易记录条数
     """
     create_trade_table(db_path)
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         records = []
@@ -612,7 +610,7 @@ def sell_holding(stock_code: str, trade_date: str, db_path: str = DB_PATH) -> Tu
     Returns:
         (插入记录数, 卖出价格)；无持仓或无法获取收盘价时插入记录数为0
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     try:
         cursor = conn.cursor()
         # 各账户净持仓数量（只统计改变持仓股数的业务）
@@ -662,7 +660,7 @@ def add_temp_buy_record(stock_code: str, trade_date: str, close_price: float,
         插入的交易记录条数（0或1）
     """
     create_trade_table(db_path)
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
         quantity = int(quantity)
@@ -707,7 +705,7 @@ def buy_holding(stock_code: str, trade_date: str, account: str = '40',
     Returns:
         (插入记录数, 买入价格)；无法获取收盘价时插入记录数为0
     """
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     try:
         cursor = conn.cursor()
         cursor.execute(
