@@ -56,8 +56,10 @@ const state = {
     screenDate: null,
     activeTab: 'stock',
     selected: null,
-    job: { id: null, active: false, timer: null, logJobId: null, logCount: 0 },
+    job: { id: null, active: false, timer: null, hideTimer: null },
     scoreChart: null,
+    scoreToken: 0,
+    scoreAbort: null,
     toastTimer: null,
 };
 
@@ -114,27 +116,10 @@ function toast(message, type = 'info') {
     state.toastTimer = setTimeout(() => { el.className = 'toast'; }, 3600);
 }
 
-/* ---------- 日志区 ---------- */
-
-function appendLogLine(line) {
-    const el = $('#job-logs');
-    el.textContent += (el.textContent ? '\n' : '') + line;
-    el.scrollTop = el.scrollHeight;
-}
-
-function appendRawLog(log) {
-    const time = (log.time || '').replace('T', ' ').slice(11, 19);
-    appendLogLine(`[${time}] ${log.message}`);
-}
+/* ---------- 运行日志 ---------- */
 
 function appendLog(message) {
-    appendLogLine(`[${nowTime()}] ${message}`);
-}
-
-function resetJobLogs(jobId) {
-    state.job.logJobId = jobId;
-    state.job.logCount = 0;
-    $('#job-logs').textContent = '';
+    console.info(`[${nowTime()}] ${message}`);
 }
 
 async function apiFetch(path, options = {}) {
@@ -330,16 +315,31 @@ function showScoreHistory(item) {
     const title = `${item.code} ${item.name || ''}`.trim();
     if (!chart) return;
 
-    chart.showLoading({
+    // 新选择取消旧请求，并用 token 防止旧响应覆盖新图
+    if (state.scoreAbort) state.scoreAbort.abort();
+    const controller = new AbortController();
+    state.scoreAbort = controller;
+    const token = ++state.scoreToken;
+
+    const loading = {
         text: '加载中...',
         color: '#0078d7',
         textColor: '#333333',
         maskColor: 'rgba(255, 255, 255, 0.7)',
-    });
+    };
+    chart.showLoading(loading);
 
-    apiFetch(`api/score-history/${encodeURIComponent(item.code)}?days=30`)
+    const slowTimer = setTimeout(() => {
+        if (token === state.scoreToken) {
+            chart.showLoading({ ...loading, text: '首次计算较慢，请稍候…' });
+        }
+    }, 5000);
+    const timeoutTimer = setTimeout(() => controller.abort(), 30000);
+
+    apiFetch(`api/score-history/${encodeURIComponent(item.code)}?days=30`,
+        { signal: controller.signal })
         .then((data) => {
-            if (!state.selected || state.selected.item.code !== item.code) return;
+            if (token !== state.scoreToken) return;
             const points = data.points || [];
             if (!points.length) {
                 renderEmptyChart('暂无历史数据');
@@ -392,12 +392,21 @@ function showScoreHistory(item) {
             });
         })
         .catch((err) => {
-            if (!state.selected || state.selected.item.code !== item.code) return;
+            if (token !== state.scoreToken) return;
+            if (err.name === 'AbortError') {
+                renderEmptyChart('加载超时，请重试');
+                toast('总分历史加载超时，请重试', 'error');
+                appendLog(`计算 ${item.code} 指标总分历史超时`);
+                return;
+            }
             renderEmptyChart('暂无数据');
             appendLog(`计算 ${item.code} 指标总分历史失败: ${err.message}`);
         })
         .finally(() => {
-            chart.hideLoading();
+            clearTimeout(slowTimer);
+            clearTimeout(timeoutTimer);
+            if (state.scoreAbort === controller) state.scoreAbort = null;
+            if (token === state.scoreToken) chart.hideLoading();
         });
 }
 
@@ -418,9 +427,44 @@ function selectRow(tabKey, index, openKline) {
 }
 
 function openKlineWindow(item) {
-    const url = `kline.html?code=${encodeURIComponent(item.code)}&name=${encodeURIComponent(item.name || '')}`;
-    // 与桌面端 KLineWindow 一致：复用单个 1000x700 的独立窗口
-    window.open(url, 'kline_window', 'width=1000,height=700,resizable=yes,scrollbars=yes');
+    const overlay = $('#kline-overlay');
+    const frame = $('#kline-frame');
+    if (!overlay || !frame) return;
+
+    const code = String(item.code);
+    const name = item.name || '';
+    $('#kline-title').textContent = `${code} ${name} - K线图`.replace(/\s+-/, ' -');
+
+    // 同一只股票不重复加载 iframe，避免点击/轮询导致反复刷新
+    if (frame.dataset.code !== code) {
+        frame.dataset.code = code;
+        frame.src = `kline.html?code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`;
+    }
+    overlay.hidden = false;
+}
+
+function closeKlinePanel() {
+    const overlay = $('#kline-overlay');
+    const frame = $('#kline-frame');
+    if (!overlay) return;
+    overlay.hidden = true;
+    if (frame) {
+        frame.src = 'about:blank';
+        delete frame.dataset.code;
+    }
+}
+
+function setupKlinePanel() {
+    bind('#kline-close', 'click', closeKlinePanel);
+    const overlay = $('#kline-overlay');
+    if (overlay) {
+        overlay.addEventListener('click', (event) => {
+            if (event.target === overlay) closeKlinePanel();
+        });
+    }
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && overlay && !overlay.hidden) closeKlinePanel();
+    });
 }
 
 function setupRowEvents() {
@@ -432,14 +476,6 @@ function setupRowEvents() {
         selectRow(tr.dataset.tab, Number(tr.dataset.index), true);
     });
 
-    body.addEventListener('dblclick', (event) => {
-        const tr = event.target.closest('tr[data-tab]');
-        if (!tr) return;
-        const item = state.items[tr.dataset.tab] &&
-            state.items[tr.dataset.tab][Number(tr.dataset.index)];
-        if (item) openKlineWindow(item);
-    });
-
     body.addEventListener('contextmenu', (event) => {
         const tr = event.target.closest('tr[data-tab]');
         if (!tr) return;
@@ -448,7 +484,7 @@ function setupRowEvents() {
 
         event.preventDefault();
         const index = Number(tr.dataset.index);
-        selectRow(tabKey, index, true);
+        selectRow(tabKey, index, false);
 
         const item = state.items[tabKey][index];
         if (!item) return;
@@ -556,6 +592,22 @@ async function onQuery() {
 
 /* ---------- 长任务 ---------- */
 
+function showJobFloat() {
+    if (state.job.hideTimer) {
+        clearTimeout(state.job.hideTimer);
+        state.job.hideTimer = null;
+    }
+    $('#job-float').hidden = false;
+}
+
+function scheduleJobFloatHide() {
+    if (state.job.hideTimer) clearTimeout(state.job.hideTimer);
+    state.job.hideTimer = setTimeout(() => {
+        $('#job-float').hidden = true;
+        state.job.hideTimer = null;
+    }, 6000);
+}
+
 function renderJob(job) {
     $('#job-title').textContent = `${JOB_LABEL[job.type] || job.type} · ${job.job_id.slice(0, 8)}`;
 
@@ -564,29 +616,27 @@ function renderJob(job) {
     statusEl.className = `job-status ${job.status}`;
 
     const busy = ['queued', 'running', 'cancelling'].includes(job.status);
-    $('#job-head').hidden = !busy;
-    $('#progress-wrap').hidden = !busy;
-    $('#log-area').classList.toggle('has-job', busy);
     $('#btn-cancel').hidden = !busy;
 
     const progress = job.progress || {};
     const percent = Number(progress.percent) || 0;
     $('#progress-bar').style.width = `${Math.min(Math.max(percent, 0), 100)}%`;
 
-    let progressText = progress.message || STATUS_TEXT[job.status] || '';
+    let progressText = STATUS_TEXT[job.status] || '';
     if (progress.total) {
-        progressText = `${progress.current}/${progress.total} (${percent}%) ${progressText}`.trim();
+        progressText = `${progress.current}/${progress.total} (${percent}%)`;
     }
     $('#progress-text').textContent = progressText;
 
     const logs = job.logs || [];
-    if (state.job.logJobId !== job.job_id || logs.length < state.job.logCount) {
-        resetJobLogs(job.job_id);
+    const lastLog = logs.length ? logs[logs.length - 1].message : '';
+    $('#job-message').textContent = progress.message || lastLog || '';
+
+    if (busy) {
+        showJobFloat();
+    } else {
+        scheduleJobFloatHide();
     }
-    for (let i = state.job.logCount; i < logs.length; i++) {
-        appendRawLog(logs[i]);
-    }
-    state.job.logCount = logs.length;
 }
 
 function beginTracking(jobId) {
@@ -596,12 +646,11 @@ function beginTracking(jobId) {
         clearTimeout(state.job.timer);
         state.job.timer = null;
     }
-    resetJobLogs(jobId);
-    $('#job-head').hidden = false;
-    $('#progress-wrap').hidden = false;
-    $('#log-area').classList.add('has-job');
+    showJobFloat();
     $('#btn-cancel').hidden = false;
     $('#progress-bar').style.width = '0%';
+    $('#progress-text').textContent = '排队中';
+    $('#job-message').textContent = '';
     pollJob();
 }
 
@@ -791,18 +840,22 @@ function unsupportedAction(name) {
 
 /* ---------- 初始化 ---------- */
 
-function setupButtons() {
-    $('#btn-update').addEventListener('click', () => startJob('data-update'));
-    $('#btn-init').addEventListener('click', () => unsupportedAction('初始化数据库'));
-    $('#btn-migrate').addEventListener('click', () => unsupportedAction('迁移交易流水'));
-    $('#btn-stats').addEventListener('click', refreshTradeStats);
-    $('#btn-screen').addEventListener('click', () => startJob('screen'));
-    $('#btn-query').addEventListener('click', onQuery);
-    $('#btn-cancel').addEventListener('click', cancelJob);
+function bind(selector, event, handler) {
+    const el = $(selector);
+    if (el) el.addEventListener(event, handler);
+}
 
-    $('#query-code').addEventListener('keydown', (event) => {
+function setupButtons() {
+    bind('#btn-migrate', 'click', () => unsupportedAction('迁移交易流水'));
+    bind('#btn-stats', 'click', refreshTradeStats);
+    bind('#btn-screen', 'click', () => startJob('screen'));
+    bind('#btn-query', 'click', onQuery);
+    bind('#btn-cancel', 'click', cancelJob);
+
+    bind('#query-code', 'keydown', (event) => {
         if (event.key === 'Enter') onQuery();
     });
+    setupKlinePanel();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

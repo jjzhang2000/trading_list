@@ -13,6 +13,8 @@ Nginx 以 /trading/ 前缀反代并剥离前缀，因此应用内部仍使用根
 
 import os
 import sys
+import threading
+import time
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -22,8 +24,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import DB_PATH
 from data.db import connect_db
+from utils.logger import get_logger
 from web.routers.api import router as api_router
 from web.routers.jobs import router as jobs_router
+
+logger = get_logger(__name__)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
@@ -77,6 +82,45 @@ def healthz():
                 'detail': str(exc),
             },
         )
+
+
+def _warmup_indicators() -> None:
+    """在后台触发 pandas_ta/numba 首次编译，避免用户首次点击时长时间等待。"""
+    started = time.time()
+    try:
+        import pandas as pd
+        import pandas_ta as ta
+
+        n = 220
+        close = pd.Series([10 + i * 0.01 for i in range(n)])
+        df = pd.DataFrame({
+            'open': close - 0.02,
+            'high': close + 0.05,
+            'low': close - 0.05,
+            'close': close,
+            'volume': [100000] * n,
+        })
+
+        ta.supertrend(df['high'], df['low'], df['close'], length=10, multiplier=3)
+        ta.bbands(df['close'], length=20, std=2, mamode='ema')
+        for func in (ta.ema, ta.sma, ta.wma, ta.dema, ta.tema):
+            func(df['open'], length=12)
+            func(df['close'], length=12)
+        ta.atr(df['high'], df['low'], df['close'], length=14)
+        ta.linreg(df['close'], length=100, angle=False, intercept=False)
+        logger.info('指标计算预热完成，耗时 %.2fs', time.time() - started)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('指标计算预热失败: %s', exc)
+
+
+@app.on_event('startup')
+def _startup_warmup() -> None:
+    """启动后异步预热，不阻塞服务就绪。"""
+    threading.Thread(
+        target=_warmup_indicators,
+        daemon=True,
+        name='indicator-warmup',
+    ).start()
 
 
 # 静态前端挂在最后，避免覆盖上面的接口路由

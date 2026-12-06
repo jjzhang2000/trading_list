@@ -23,6 +23,9 @@ logs/
 data/*_results.json
 data/*_backtest_results.csv
 
+# 数据更新跨进程锁
+data/.data_update.lock
+
 # 窗口状态（本地运行状态，不提交）
 window_state.json
 

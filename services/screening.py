@@ -114,12 +114,22 @@ def get_total_trend(stock_code: str, current_total: int) -> str:
 
 
 def get_score_history(stock_code: str, days: int = 30) -> List[dict]:
-    """获取最近 days 个交易日的总分序列（按日期升序）。"""
+    """获取最近 days 个交易日的总分序列（按日期升序）。
+
+    先批量读取指标缓存，完整命中的日期直接求和，避免逐日 5 次查询；
+    只有缺值的日期才走原来的 cache-first 计算。
+    """
     dates = get_latest_trading_dates(stock_code, days)[::-1]
-    return [
-        {'date': d, 'total': compute_total_for_date(stock_code, d)}
-        for d in dates
-    ]
+    cached = read_data.get_indicators_range(stock_code, dates)
+    result = []
+    for date in dates:
+        values = cached.get(date)
+        if values and all(v is not None for v in values.values()):
+            total = sum(round(v) for v in values.values())
+        else:
+            total = compute_total_for_date(stock_code, date)
+        result.append({'date': date, 'total': total})
+    return result
 
 
 def run_filter_pipeline(codes: list, active_filters: list, date: str,

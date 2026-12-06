@@ -4,32 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20261206e">
 </head>
 <body>
     <main class="app">
-        <section class="group">
-            <span class="group-title">数据操作</span>
-            <div class="top-body">
-                <div class="button-column">
-                    <button id="btn-update">提取股票数据</button>
-                    <button id="btn-init">初始化数据库</button>
-                </div>
-                <div class="log-area" id="log-area">
-                    <div class="log-head" id="job-head" hidden>
-                        <span class="job-title" id="job-title"></span>
-                        <span class="job-status" id="job-status"></span>
-                        <span class="progress-text" id="progress-text"></span>
-                        <button id="btn-cancel" class="small" hidden>取消任务</button>
-                    </div>
-                    <div class="progress" id="progress-wrap" hidden>
-                        <div class="progress-bar" id="progress-bar"></div>
-                    </div>
-                    <pre class="log-text" id="job-logs"></pre>
-                </div>
-            </div>
-        </section>
-
         <section class="group">
             <span class="group-title">交易</span>
             <div class="trade-body">
@@ -105,10 +83,35 @@
         </section>
     </main>
 
+    <div class="kline-overlay" id="kline-overlay" hidden>
+        <div class="kline-panel" role="dialog" aria-modal="true" aria-labelledby="kline-title">
+            <div class="kline-panel-head">
+                <span id="kline-title">K线图</span>
+                <button id="kline-close" class="kline-close" type="button">关闭</button>
+            </div>
+            <iframe id="kline-frame" title="K线图"></iframe>
+        </div>
+    </div>
+
+    <div class="job-float" id="job-float" hidden>
+        <div class="job-float-head">
+            <span class="job-title" id="job-title"></span>
+            <span class="job-status" id="job-status"></span>
+        </div>
+        <div class="progress">
+            <div class="progress-bar" id="progress-bar"></div>
+        </div>
+        <div class="job-float-message" id="job-message"></div>
+        <div class="job-float-foot">
+            <span class="progress-text" id="progress-text"></span>
+            <button id="btn-cancel" class="small" hidden>取消任务</button>
+        </div>
+    </div>
+
     <div class="context-menu" id="context-menu" hidden></div>
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js"></script>
+    <script src="app.js?v=20261206e"></script>
 </body>
 </html>

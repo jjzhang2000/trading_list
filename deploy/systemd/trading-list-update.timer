@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Trading List incremental update at 16:10 on weekdays
+
+[Timer]
+# 服务器系统时区已确认是 Asia/Shanghai
+OnCalendar=Mon..Fri 16:10:00
+Persistent=true
+AccuracySec=1min
+Unit=trading-list-update.service
+
+[Install]
+WantedBy=timers.target

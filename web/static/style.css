@@ -89,12 +89,6 @@ input[type="checkbox"] {
     color: var(--text);
 }
 
-.top-body {
-    display: flex;
-    gap: 10px;
-    height: 92px;
-}
-
 .button-column {
     display: flex;
     flex-direction: column;
@@ -106,26 +100,90 @@ input[type="checkbox"] {
     width: 112px;
 }
 
-.log-area {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    background: var(--field);
-    border: 1px solid #7a7a7a;
-    overflow: hidden;
-}
-
-.log-head {
-    position: absolute;
-    top: 4px;
-    right: 5px;
-    z-index: 3;
+.kline-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    background: rgba(0, 0, 0, 0.35);
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 1px 5px;
+    justify-content: center;
+}
+
+.kline-panel {
+    width: min(1100px, 94vw);
+    height: 88vh;
+    display: flex;
+    flex-direction: column;
+    background: #1e1e1e;
+    border: 1px solid #555555;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+}
+
+.kline-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: #252526;
+    color: #d4d4d4;
+    border-bottom: 1px solid #3c3c3c;
+    font-size: 13px;
+}
+
+.kline-close {
+    color: #d4d4d4;
+    background: #333333;
+    border: 1px solid #555555;
+    min-height: 22px;
+    padding: 1px 10px;
+}
+
+.kline-close:hover {
+    background: #444444;
+    border-color: #777777;
+}
+
+#kline-frame {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    background: #1e1e1e;
+}
+
+.job-float {
+    position: fixed;
+    right: 16px;
+    bottom: 92px;
+    z-index: 1500;
+    width: 340px;
+    max-width: calc(100vw - 32px);
     background: #f0f0f0;
-    border: 1px solid #c0c0c0;
+    border: 1px solid #a0a0a0;
+    box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
+    padding: 8px 10px;
+}
+
+.job-float-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.job-float-message {
+    margin: 4px 0;
+    max-height: 34px;
+    overflow: hidden;
+    color: #333333;
+    line-height: 1.4;
+    word-break: break-all;
+}
+
+.job-float-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .job-title { color: var(--text); }
@@ -135,16 +193,16 @@ input[type="checkbox"] {
 .job-status.succeeded { color: var(--up); }
 .job-status.failed { color: var(--down); }
 .job-status.cancelled { color: #b36b00; }
-.progress-text { color: var(--muted); margin-left: auto; }
-.log-head button { margin-left: 4px; }
+
+.progress-text {
+    color: var(--muted);
+    margin-right: auto;
+}
 
 .progress {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    z-index: 3;
+    height: 4px;
+    margin: 4px 0;
+    background: #dcdcdc;
 }
 
 .progress-bar {
@@ -152,23 +210,6 @@ input[type="checkbox"] {
     width: 0;
     background: var(--select);
     transition: width 0.2s ease;
-}
-
-.log-text {
-    height: 100%;
-    overflow: auto;
-    padding: 2px 6px;
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--text);
-    background: var(--field);
-    white-space: pre-wrap;
-    word-break: break-all;
-}
-
-.log-area.has-job .log-text {
-    padding-top: 26px;
 }
 
 .trade-body {

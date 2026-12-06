@@ -1,0 +1,17 @@
+[Unit]
+Description=Trading List weekday incremental data update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/trading_list
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=TRADING_DB_PATH=/srv/trading_list/data/stock_data.db
+Environment=TRADING_LOG_DIR=/srv/trading_list/logs
+ExecStart=/srv/trading_list/venv/bin/python /srv/trading_list/deploy/scripts/daily_update.py
+TimeoutStartSec=6h
+Nice=10

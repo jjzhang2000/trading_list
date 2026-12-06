@@ -178,6 +178,30 @@ def get_indicator(stock_code: str, date: str, column: str) -> Optional[int]:
         conn.close()
 
 
+def get_indicators_range(stock_code: str, dates: List[str]) -> dict:
+    """一次性读取指定股票多个日期的 5 项指标缓存。
+
+    Returns:
+        {date: {supertrend, vegas, bollingerbands, openclosecross, volumeprofile}}
+    """
+    if not dates:
+        return {}
+
+    placeholders = ','.join('?' for _ in dates)
+    conn = connect_db()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT date, supertrend, vegas, bollingerbands, openclosecross, volumeprofile "
+            f"FROM stock_indicators WHERE stock_code = ? AND date IN ({placeholders})",
+            (stock_code, *dates)
+        )
+        cols = ['supertrend', 'vegas', 'bollingerbands', 'openclosecross', 'volumeprofile']
+        return {row[0]: dict(zip(cols, row[1:])) for row in cursor.fetchall()}
+    finally:
+        conn.close()
+
+
 def get_latest_indicators(stock_code: str) -> Optional[dict]:
     """
     获取指定股票在 stock_indicators 表中最新一条指标记录
