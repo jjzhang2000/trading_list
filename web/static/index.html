@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261207r">
+    <link rel="stylesheet" href="style.css?v=20261207u">
 </head>
 <body>
     <div class="workspace">
@@ -35,13 +35,6 @@
 
         <section class="group filter-group">
             <div class="filter-body">
-                <div class="filter-actions">
-                    <div class="query-box">
-                        <input id="query-code" type="text" autocomplete="off">
-                        <button id="btn-query">查询</button>
-                    </div>
-                </div>
-
                 <div class="content-split">
                     <div class="notebook">
                         <nav class="tabs" id="tabs">
@@ -110,10 +103,21 @@
             <button id="upload-close" class="small" hidden>关闭</button>
         </div>
     </div>
+    <div class="job-float" id="query-float" hidden>
+        <div class="job-float-head">
+            <span class="job-title">查询失败</span>
+            <span class="job-status failed">失败</span>
+        </div>
+        <div class="job-float-message" id="query-message"></div>
+        <div class="job-float-foot">
+            <span class="progress-text"></span>
+            <button id="query-close" class="small">关闭</button>
+        </div>
+    </div>
     <input type="file" id="trade-file" accept=".xlsx,.xls" hidden>
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261207r"></script>
+    <script src="app.js?v=20261207u"></script>
 </body>
 </html>

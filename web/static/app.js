@@ -65,6 +65,7 @@ const state = {
     toastTimer: null,
     tradeUploadBusy: false,
     uploadHideTimer: null,
+    queryHideTimer: null,
 };
 
 function $(selector, root = document) {
@@ -228,17 +229,24 @@ function updateTabLabels() {
     });
 }
 
+const QUERY_INPUT_ROW = `<tr class="query-input-row">
+    <td class="center"><input class="query-code-input" type="text" maxlength="6"
+        inputmode="numeric" autocomplete="off" placeholder="6位代码"></td>
+    <td class="name"></td>
+    <td class="center"></td>
+    <td class="center"></td>
+    <td class="center"></td>
+    <td class="center"></td>
+    <td class="center"></td>
+    <td class="center"></td>
+    <td class="center total"></td>
+</tr>`;
+
 function renderStandardTab(tabKey) {
     const tbody = $(`#tab-${tabKey} tbody`);
     const items = state.items[tabKey] || [];
 
-    if (!items.length) {
-        tbody.innerHTML = '';
-        updateTabLabels();
-        return;
-    }
-
-    tbody.innerHTML = items.map((item, index) => {
+    const rows = items.map((item, index) => {
         const trend = item.trend || 'flat';
         const classes = [`trend-${trend}`];
         if (item.stop_loss) classes.push('row-stop-loss');
@@ -257,6 +265,9 @@ function renderStandardTab(tabKey) {
             <td class="center total">${fmtInt(item.total)}</td>
         </tr>`;
     }).join('');
+
+    // 查询 tab 第一行固定为输入行，结果行紧随其后
+    tbody.innerHTML = tabKey === 'query' ? QUERY_INPUT_ROW + rows : rows;
     updateTabLabels();
 }
 
@@ -555,6 +566,17 @@ function setupRowEvents() {
         showContextMenu(event.clientX, event.clientY, tabKey === 'holding' ? 'sell' : 'buy', item);
     });
 
+    const queryBody = $('#tab-query tbody');
+    if (queryBody) {
+        queryBody.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' &&
+                event.target.classList.contains('query-code-input')) {
+                event.preventDefault();
+                submitQueryRow(event.target);
+            }
+        });
+    }
+
     document.addEventListener('click', hideContextMenu);
     document.addEventListener('scroll', hideContextMenu, true);
     document.addEventListener('keydown', (event) => {
@@ -627,30 +649,70 @@ async function sellStock(item) {
     }
 }
 
+/* ---------- 查询失败浮层 ---------- */
+
+function positionQueryFloat() {
+    const float = $('#query-float');
+    let offset = 0;
+    const jobFloat = $('#job-float');
+    if (jobFloat && !jobFloat.hidden) offset += jobFloat.offsetHeight + 8;
+    const uploadFloat = $('#upload-float');
+    if (uploadFloat && !uploadFloat.hidden) offset += uploadFloat.offsetHeight + 8;
+    float.style.bottom = `${16 + offset}px`;
+}
+
+function clearQueryHideTimer() {
+    if (state.queryHideTimer) {
+        clearTimeout(state.queryHideTimer);
+        state.queryHideTimer = null;
+    }
+}
+
+function showQueryError(message) {
+    clearQueryHideTimer();
+    $('#query-message').textContent = message || '查询失败';
+    $('#query-float').hidden = false;
+    positionQueryFloat();
+    state.queryHideTimer = setTimeout(hideQueryFloat, 10000);
+}
+
+function hideQueryFloat() {
+    clearQueryHideTimer();
+    $('#query-float').hidden = true;
+}
+
 /* ---------- 查询 ---------- */
 
-async function onQuery() {
-    const input = $('#query-code');
+async function submitQueryRow(input) {
     const code = input.value.trim();
-    if (!code) {
-        toast('请输入股票代码', 'warning');
+
+    if (!/^\d{6}$/.test(code)) {
+        showQueryError('请输入 6 位数字股票代码');
+        input.value = '';
         input.focus();
         return;
     }
 
     try {
         const item = await apiFetch(`api/query/${encodeURIComponent(code)}`);
-        const list = state.items.query;
-        const index = list.findIndex((row) => row.code === item.code);
-        if (index >= 0) list[index] = item;
-        else list.push(item);
+        // 已查询过的代码更新后置顶，结果紧接输入行显示
+        state.items.query = state.items.query.filter((row) => row.code !== item.code);
+        state.items.query.unshift(item);
 
         renderStandardTab('query');
         switchTab('query');
         appendLog(`查询 ${item.code} ${item.name}：总分 ${item.total}`);
+
+        const nextInput = $('.query-code-input');
+        if (nextInput) nextInput.focus();
     } catch (err) {
         appendLog(`查询失败: ${err.message}`);
-        toast(err.message, 'error');
+        showQueryError(err.message);
+        const current = $('.query-code-input');
+        if (current) {
+            current.value = '';
+            current.focus();
+        }
     }
 }
 
@@ -1112,15 +1174,12 @@ function bind(selector, event, handler) {
 function setupButtons() {
     bind('#btn-migrate', 'click', chooseTradeFile);
     bind('#upload-close', 'click', hideUploadFloat);
-    bind('#btn-query', 'click', onQuery);
+    bind('#query-close', 'click', hideQueryFloat);
     bind('#btn-cancel', 'click', cancelJob);
 
     const tradeFile = $('#trade-file');
     if (tradeFile) tradeFile.addEventListener('change', onTradeFileSelected);
 
-    bind('#query-code', 'keydown', (event) => {
-        if (event.key === 'Enter') onQuery();
-    });
     setupKlineFrame();
 }
 

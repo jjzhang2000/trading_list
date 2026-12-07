@@ -270,19 +270,6 @@ input[type="checkbox"] {
     flex-direction: column;
 }
 
-.filter-actions {
-    display: flex;
-    align-items: center;
-    padding: 2px 0 4px;
-    flex-shrink: 0;
-}
-
-.query-box {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
 .content-split {
     flex: 1;
     min-height: 0;
@@ -392,6 +379,31 @@ input[type="checkbox"] {
     overflow: hidden;
 }
 
+.data-table .query-input-row td {
+    padding: 1px 2px;
+}
+
+.data-table .query-code-input {
+    width: 100%;
+    height: 18px;
+    padding: 0 3px;
+    border: 1px solid var(--border-light);
+    border-radius: 0;
+    background: var(--field);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+}
+
+.data-table .query-code-input:focus {
+    border-color: var(--select);
+}
+
+.data-table .query-code-input::placeholder {
+    color: #999999;
+}
+
 .data-table td.center { text-align: center; }
 .data-table td.right { text-align: right; }
 
@@ -461,6 +473,17 @@ input[type="checkbox"] {
 
 #upload-float {
     z-index: 1501;
+}
+
+#query-float {
+    z-index: 1502;
+}
+
+#query-float .job-float-message {
+    max-height: 90px;
+    overflow: auto;
+    line-height: 1.5;
+    word-break: break-all;
 }
 
 #upload-float .job-float-message {
