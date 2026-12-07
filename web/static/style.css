@@ -126,7 +126,7 @@ input[type="checkbox"] {
     width: 112px;
 }
 
-.job-float {
+.float {
     position: fixed;
     left: 16px;
     right: auto;
@@ -140,52 +140,70 @@ input[type="checkbox"] {
     padding: 8px 10px;
 }
 
-.job-float-head {
+.float-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
 }
 
-.job-float-message {
+.float-message {
     margin: 4px 0;
-    max-height: 34px;
-    overflow: hidden;
+    max-height: 120px;
+    overflow: auto;
     color: #333333;
-    line-height: 1.4;
+    line-height: 1.5;
     word-break: break-all;
 }
 
-.job-float-foot {
+.float[data-float="job"] .float-message {
+    max-height: 34px;
+    overflow: hidden;
+    line-height: 1.4;
+}
+
+.float[data-float="query"] .float-message {
+    max-height: 90px;
+}
+
+.float-foot {
     display: flex;
     align-items: center;
     gap: 8px;
 }
 
-.job-title { color: var(--text); }
-.job-status { color: var(--muted); }
-.job-status.running { color: #0066cc; }
-.job-status.cancelling { color: #b36b00; }
-.job-status.succeeded { color: var(--up); }
-.job-status.failed { color: var(--down); }
-.job-status.cancelled { color: #b36b00; }
+.float-title { color: var(--text); }
+.float-status { color: var(--muted); }
+.float-status.running { color: #0066cc; }
+.float-status.cancelling { color: #b36b00; }
+.float-status.succeeded { color: var(--up); }
+.float-status.failed { color: var(--down); }
+.float-status.cancelled { color: #b36b00; }
 
-.progress-text {
+.float-note {
     color: var(--muted);
     margin-right: auto;
 }
 
-.progress {
+.float-progress {
     height: 4px;
     margin: 4px 0;
     background: #dcdcdc;
 }
 
-.progress-bar {
+.float-progress-bar {
     height: 100%;
     width: 0;
     background: var(--select);
     transition: width 0.2s ease;
+}
+
+.float-line { white-space: nowrap; }
+.float-warn { color: #b36b00; }
+.float-errors {
+    margin-top: 4px;
+    color: var(--down);
+    word-break: break-all;
 }
 
 .trade-body {
@@ -470,41 +488,6 @@ input[type="checkbox"] {
 }
 
 .context-menu button:hover { background: #cce8ff; border: none; }
-
-#upload-float {
-    z-index: 1501;
-}
-
-#query-float {
-    z-index: 1502;
-}
-
-#query-float .job-float-message {
-    max-height: 90px;
-    overflow: auto;
-    line-height: 1.5;
-    word-break: break-all;
-}
-
-#upload-float .job-float-message {
-    max-height: 120px;
-    overflow: auto;
-    line-height: 1.5;
-}
-
-#upload-float .upload-line {
-    white-space: nowrap;
-}
-
-#upload-float .upload-warn {
-    color: #b36b00;
-}
-
-#upload-float .upload-errors {
-    margin-top: 4px;
-    color: var(--down);
-    word-break: break-all;
-}
 
 .toast {
     position: fixed;

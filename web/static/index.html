@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261207u">
+    <link rel="stylesheet" href="style.css?v=20261207v">
 </head>
 <body>
     <div class="workspace">
@@ -73,51 +73,11 @@
     </section>
     </div>
 
-    <div class="job-float" id="job-float" hidden>
-        <div class="job-float-head">
-            <span class="job-title" id="job-title"></span>
-            <span class="job-status" id="job-status"></span>
-        </div>
-        <div class="progress">
-            <div class="progress-bar" id="progress-bar"></div>
-        </div>
-        <div class="job-float-message" id="job-message"></div>
-        <div class="job-float-foot">
-            <span class="progress-text" id="progress-text"></span>
-            <button id="btn-cancel" class="small" hidden>取消任务</button>
-        </div>
-    </div>
-
     <div class="context-menu" id="context-menu" hidden></div>
-    <div class="job-float" id="upload-float" hidden>
-        <div class="job-float-head">
-            <span class="job-title">上传交易流水</span>
-            <span class="job-status" id="upload-status"></span>
-        </div>
-        <div class="progress">
-            <div class="progress-bar" id="upload-progress"></div>
-        </div>
-        <div class="job-float-message" id="upload-message"></div>
-        <div class="job-float-foot">
-            <span class="progress-text" id="upload-foot"></span>
-            <button id="upload-close" class="small" hidden>关闭</button>
-        </div>
-    </div>
-    <div class="job-float" id="query-float" hidden>
-        <div class="job-float-head">
-            <span class="job-title">查询失败</span>
-            <span class="job-status failed">失败</span>
-        </div>
-        <div class="job-float-message" id="query-message"></div>
-        <div class="job-float-foot">
-            <span class="progress-text"></span>
-            <button id="query-close" class="small">关闭</button>
-        </div>
-    </div>
     <input type="file" id="trade-file" accept=".xlsx,.xls" hidden>
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261207u"></script>
+    <script src="app.js?v=20261207v"></script>
 </body>
 </html>

@@ -56,7 +56,7 @@ const state = {
     screenDate: null,
     activeTab: 'stock',
     selected: null,
-    job: { id: null, active: false, timer: null, hideTimer: null, failures: 0 },
+    job: { id: null, active: false, timer: null, failures: 0, title: '', percent: 0 },
     scoreChart: null,
     scoreToken: 0,
     scoreAbort: null,
@@ -64,8 +64,7 @@ const state = {
     klinePending: null,
     toastTimer: null,
     tradeUploadBusy: false,
-    uploadHideTimer: null,
-    queryHideTimer: null,
+    uploadNote: '',
 };
 
 function $(selector, root = document) {
@@ -649,36 +648,173 @@ async function sellStock(item) {
     }
 }
 
-/* ---------- 查询失败浮层 ---------- */
+/* ---------- 小浮层 ---------- */
 
-function positionQueryFloat() {
-    const float = $('#query-float');
-    let offset = 0;
-    const jobFloat = $('#job-float');
-    if (jobFloat && !jobFloat.hidden) offset += jobFloat.offsetHeight + 8;
-    const uploadFloat = $('#upload-float');
-    if (uploadFloat && !uploadFloat.hidden) offset += uploadFloat.offsetHeight + 8;
-    float.style.bottom = `${16 + offset}px`;
+const FLOAT_KEYS = ['job', 'upload', 'query'];
+const floatPool = new Map();
+
+function ensureFloat(key) {
+    let entry = floatPool.get(key);
+    if (entry) return entry;
+
+    const el = document.createElement('div');
+    el.className = 'float';
+    el.dataset.float = key;
+    el.hidden = true;
+    el.innerHTML = `
+        <div class="float-head">
+            <span class="float-title"></span>
+            <span class="float-status"></span>
+        </div>
+        <div class="float-progress">
+            <div class="float-progress-bar"></div>
+        </div>
+        <div class="float-message"></div>
+        <div class="float-foot">
+            <span class="float-note"></span>
+            <button type="button" class="small float-action" hidden></button>
+            <button type="button" class="small float-close" hidden>关闭</button>
+        </div>`;
+    document.body.appendChild(el);
+
+    entry = { el, timer: null, onClose: null };
+    el.querySelector('.float-close').addEventListener('click', () => hideFloat(key));
+    floatPool.set(key, entry);
+    return entry;
 }
 
-function clearQueryHideTimer() {
-    if (state.queryHideTimer) {
-        clearTimeout(state.queryHideTimer);
-        state.queryHideTimer = null;
+function layoutFloats() {
+    let bottom = 16;
+    FLOAT_KEYS.forEach((key) => {
+        const entry = floatPool.get(key);
+        if (!entry || entry.el.hidden) return;
+        entry.el.style.bottom = `${bottom}px`;
+        bottom += entry.el.offsetHeight + 8;
+    });
+}
+
+function hideFloat(key) {
+    const entry = floatPool.get(key);
+    if (!entry) return;
+    if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+    }
+    entry.el.hidden = true;
+    const onClose = entry.onClose;
+    entry.onClose = null;
+    layoutFloats();
+    if (onClose) onClose();
+}
+
+function showFloat({
+    key,
+    title = '',
+    status = '',
+    tone = '',
+    message = '',
+    note = '',
+    lines = null,
+    warn = '',
+    errors = null,
+    progress = null,
+    duration = 0,
+    closable = false,
+    action = null,
+    onClose = null,
+}) {
+    const entry = ensureFloat(key);
+    const el = entry.el;
+
+    if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+    }
+    entry.onClose = onClose;
+
+    el.querySelector('.float-title').textContent = title;
+    const statusEl = el.querySelector('.float-status');
+    statusEl.textContent = status;
+    statusEl.className = `float-status${tone ? ` ${tone}` : ''}`;
+
+    const progressEl = el.querySelector('.float-progress');
+    if (progress === null || progress === undefined) {
+        progressEl.hidden = true;
+    } else {
+        const percent = Math.min(Math.max(Number(progress) || 0, 0), 100);
+        progressEl.hidden = false;
+        progressEl.querySelector('.float-progress-bar').style.width = `${percent}%`;
+    }
+
+    const messageEl = el.querySelector('.float-message');
+    messageEl.innerHTML = '';
+    if (lines && lines.length) {
+        lines.forEach((line) => {
+            const div = document.createElement('div');
+            div.className = 'float-line';
+            div.textContent = line;
+            messageEl.appendChild(div);
+        });
+        if (warn) {
+            const div = document.createElement('div');
+            div.className = 'float-warn';
+            div.textContent = warn;
+            messageEl.appendChild(div);
+        }
+    }
+    if (errors && errors.length) {
+        const box = document.createElement('div');
+        box.className = 'float-errors';
+        if (lines && lines.length) {
+            const head = document.createElement('div');
+            head.textContent = '原因：';
+            box.appendChild(head);
+        }
+        errors.forEach((text) => {
+            const div = document.createElement('div');
+            div.textContent = text;
+            box.appendChild(div);
+        });
+        messageEl.appendChild(box);
+    }
+    if (!(lines && lines.length) && !(errors && errors.length)) {
+        messageEl.textContent = message;
+    }
+
+    el.querySelector('.float-note').textContent = note;
+
+    const actionEl = el.querySelector('.float-action');
+    if (action) {
+        actionEl.hidden = false;
+        actionEl.textContent = action.label;
+        actionEl.onclick = action.onClick;
+    } else {
+        actionEl.hidden = true;
+        actionEl.onclick = null;
+    }
+
+    el.querySelector('.float-close').hidden = !closable;
+
+    el.hidden = false;
+    layoutFloats();
+
+    if (duration > 0) {
+        entry.timer = setTimeout(() => hideFloat(key), duration);
     }
 }
 
-function showQueryError(message) {
-    clearQueryHideTimer();
-    $('#query-message').textContent = message || '查询失败';
-    $('#query-float').hidden = false;
-    positionQueryFloat();
-    state.queryHideTimer = setTimeout(hideQueryFloat, 10000);
-}
+/* ---------- 查询失败浮层 ---------- */
 
-function hideQueryFloat() {
-    clearQueryHideTimer();
-    $('#query-float').hidden = true;
+function showQueryError(message) {
+    showFloat({
+        key: 'query',
+        title: '查询失败',
+        status: '失败',
+        tone: 'failed',
+        message: message || '查询失败',
+        duration: 10000,
+        closable: true,
+    });
 }
 
 /* ---------- 查询 ---------- */
@@ -718,66 +854,59 @@ async function submitQueryRow(input) {
 
 /* ---------- 长任务 ---------- */
 
-function showJobFloat() {
-    if (state.job.hideTimer) {
-        clearTimeout(state.job.hideTimer);
-        state.job.hideTimer = null;
-    }
-    $('#job-float').hidden = false;
-}
-
-function scheduleJobFloatHide() {
-    if (state.job.hideTimer) clearTimeout(state.job.hideTimer);
-    state.job.hideTimer = setTimeout(() => {
-        $('#job-float').hidden = true;
-        state.job.hideTimer = null;
-    }, 6000);
-}
-
 function renderJob(job) {
-    $('#job-title').textContent = `${JOB_LABEL[job.type] || job.type} · ${job.job_id.slice(0, 8)}`;
-
-    const statusEl = $('#job-status');
-    statusEl.textContent = STATUS_TEXT[job.status] || job.status;
-    statusEl.className = `job-status ${job.status}`;
+    const title = `${JOB_LABEL[job.type] || job.type} · ${job.job_id.slice(0, 8)}`;
+    state.job.title = title;
 
     const busy = ['queued', 'running', 'cancelling'].includes(job.status);
-    $('#btn-cancel').hidden = !busy;
-
     const progress = job.progress || {};
     const percent = Number(progress.percent) || 0;
-    $('#progress-bar').style.width = `${Math.min(Math.max(percent, 0), 100)}%`;
+    state.job.percent = percent;
 
     let progressText = STATUS_TEXT[job.status] || '';
     if (progress.total) {
         progressText = `${progress.current}/${progress.total} (${percent}%)`;
     }
-    $('#progress-text').textContent = progressText;
 
     const logs = job.logs || [];
     const lastLog = logs.length ? logs[logs.length - 1].message : '';
-    $('#job-message').textContent = progress.message || lastLog || '';
 
-    if (busy) {
-        showJobFloat();
-    } else {
-        scheduleJobFloatHide();
-    }
+    showFloat({
+        key: 'job',
+        title,
+        status: STATUS_TEXT[job.status] || job.status,
+        tone: job.status,
+        message: progress.message || lastLog || '',
+        note: progressText,
+        progress: percent,
+        duration: busy ? 0 : 6000,
+        closable: false,
+        action: busy ? { label: '取消任务', onClick: cancelJob } : null,
+    });
 }
 
-function beginTracking(jobId) {
+function beginTracking(jobId, kind = '') {
     state.job.id = jobId;
     state.job.active = true;
     state.job.failures = 0;
+    state.job.percent = 0;
+    state.job.title = `${JOB_LABEL[kind] || '任务'} · ${jobId.slice(0, 8)}`;
     if (state.job.timer) {
         clearTimeout(state.job.timer);
         state.job.timer = null;
     }
-    showJobFloat();
-    $('#btn-cancel').hidden = false;
-    $('#progress-bar').style.width = '0%';
-    $('#progress-text').textContent = '排队中';
-    $('#job-message').textContent = '';
+    showFloat({
+        key: 'job',
+        title: state.job.title,
+        status: STATUS_TEXT.queued,
+        tone: 'queued',
+        message: '',
+        note: '',
+        progress: 0,
+        duration: 0,
+        closable: false,
+        action: { label: '取消任务', onClick: cancelJob },
+    });
     pollJob();
 }
 
@@ -790,13 +919,17 @@ function failJobTracking(message) {
         clearTimeout(state.job.timer);
         state.job.timer = null;
     }
-    $('#btn-cancel').hidden = true;
-    $('#job-status').textContent = '状态获取失败';
-    $('#job-status').className = 'job-status failed';
-    $('#progress-text').textContent = '';
-    $('#job-message').textContent = message;
+    showFloat({
+        key: 'job',
+        title: state.job.title || '任务',
+        status: '状态获取失败',
+        tone: 'failed',
+        message,
+        progress: state.job.percent,
+        duration: 6000,
+        closable: false,
+    });
     toast(message, 'error');
-    scheduleJobFloatHide();
 }
 
 async function pollJob() {
@@ -880,7 +1013,7 @@ async function startJob(kind, { auto = false } = {}) {
             method: 'POST',
             body: JSON.stringify({}),
         });
-        beginTracking(job.job_id);
+        beginTracking(job.job_id, kind);
     } catch (err) {
         const detail = err.data && err.data.detail;
         if (err.status === 409 && detail && detail.active_job_id) {
@@ -934,7 +1067,7 @@ async function restoreLastJobs() {
 
         const active = jobs.find((job) =>
             ['queued', 'running', 'cancelling'].includes(job.status));
-        if (active) beginTracking(active.job_id);
+        if (active) beginTracking(active.job_id, active.type);
 
         const screenJob = jobs.find((job) => job.type === 'screen' && job.status === 'succeeded');
         if (screenJob && screenJob.result_available) {
@@ -1026,81 +1159,53 @@ function chooseTradeFile() {
 
 const UPLOAD_AUTO_HIDE_MS = 10000;
 
-function positionUploadFloat() {
-    const float = $('#upload-float');
-    const jobFloat = $('#job-float');
-    // 与筛选任务浮层同时出现时向上错开，避免相互遮挡
-    const offset = jobFloat && !jobFloat.hidden ? jobFloat.offsetHeight + 8 : 0;
-    float.style.bottom = `${16 + offset}px`;
-}
-
-function clearUploadHideTimer() {
-    if (state.uploadHideTimer) {
-        clearTimeout(state.uploadHideTimer);
-        state.uploadHideTimer = null;
-    }
-}
-
 function showUploadProgress(filename) {
-    clearUploadHideTimer();
-    $('#upload-status').textContent = '上传处理中…';
-    $('#upload-status').className = 'job-status running';
-    $('#upload-message').textContent = '正在解析并写入交易流水…';
-    $('#upload-foot').textContent = filename;
-    $('#upload-progress').style.width = '30%';
-    $('#upload-close').hidden = true;
-    $('#upload-float').hidden = false;
-    positionUploadFloat();
-}
-
-function scheduleUploadHide() {
-    clearUploadHideTimer();
-    state.uploadHideTimer = setTimeout(hideUploadFloat, UPLOAD_AUTO_HIDE_MS);
+    state.uploadNote = filename || '';
+    showFloat({
+        key: 'upload',
+        title: '上传交易流水',
+        status: '上传处理中…',
+        tone: 'running',
+        message: '正在解析并写入交易流水…',
+        note: state.uploadNote,
+        progress: 30,
+        duration: 0,
+        closable: false,
+    });
 }
 
 function showUploadResult(data) {
-    clearUploadHideTimer();
-    const status = $('#upload-status');
-    const message = $('#upload-message');
+    const options = {
+        key: 'upload',
+        title: '上传交易流水',
+        note: (data && data.filename) || state.uploadNote,
+        progress: 100,
+        duration: UPLOAD_AUTO_HIDE_MS,
+        closable: true,
+        onClose: refreshCurrentTab,
+    };
 
     if (!data || data.error) {
-        status.textContent = '失败';
-        status.className = 'job-status failed';
-        message.innerHTML =
-            `<div class="upload-errors">${escapeHtml((data && data.error) || '上传处理失败')}</div>`;
-    } else {
-        status.textContent = '已完成';
-        status.className = 'job-status succeeded';
-        const lines = [
-            `新增 ${data.inserted || 0} 条 · 删除临时 ${data.deleted_temp || 0} 条`,
-            `跳过重复 ${data.duplicates || 0} 条 · 无效 ${data.invalid || 0} 条 · 失败 ${data.failed || 0} 条`,
-        ];
-        let html = lines.map((line) =>
-            `<div class="upload-line">${escapeHtml(line)}</div>`).join('');
-        if (!data.temp_deleted) {
-            html += '<div class="upload-warn">临时交易记录未删除</div>';
-        }
-        const errors = data.errors || [];
-        if (errors.length) {
-            html += `<div class="upload-errors"><div>原因：</div>${
-                errors.map((msg) => `<div>${escapeHtml(msg)}</div>`).join('')
-            }</div>`;
-        }
-        message.innerHTML = html;
-        $('#upload-foot').textContent = data.filename || '';
+        showFloat({
+            ...options,
+            status: '失败',
+            tone: 'failed',
+            errors: [(data && data.error) || '上传处理失败'],
+        });
+        return;
     }
 
-    $('#upload-progress').style.width = '100%';
-    $('#upload-close').hidden = false;
-    $('#upload-float').hidden = false;
-    positionUploadFloat();
-    scheduleUploadHide();
-}
-
-function hideUploadFloat() {
-    clearUploadHideTimer();
-    $('#upload-float').hidden = true;
-    refreshCurrentTab();
+    showFloat({
+        ...options,
+        status: '已完成',
+        tone: 'succeeded',
+        lines: [
+            `新增 ${data.inserted || 0} 条 · 删除临时 ${data.deleted_temp || 0} 条`,
+            `跳过重复 ${data.duplicates || 0} 条 · 无效 ${data.invalid || 0} 条 · 失败 ${data.failed || 0} 条`,
+        ],
+        warn: data.temp_deleted ? '' : '临时交易记录未删除',
+        errors: data.errors || [],
+    });
 }
 
 async function onTradeFileSelected(event) {
@@ -1173,9 +1278,6 @@ function bind(selector, event, handler) {
 
 function setupButtons() {
     bind('#btn-migrate', 'click', chooseTradeFile);
-    bind('#upload-close', 'click', hideUploadFloat);
-    bind('#query-close', 'click', hideQueryFloat);
-    bind('#btn-cancel', 'click', cancelJob);
 
     const tradeFile = $('#trade-file');
     if (tradeFile) tradeFile.addEventListener('change', onTradeFileSelected);
