@@ -4,35 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261207v">
+    <link rel="stylesheet" href="style.css?v=20261207w">
 </head>
 <body>
     <div class="workspace">
     <main class="app">
-        <section class="group">
-            <div class="trade-body">
-                <div class="button-column">
-                    <button id="btn-migrate">上传交易流水</button>
-                </div>
-                <div class="trade-stats-wrap">
-                    <table class="data-table trade-table">
-                        <thead>
-                            <tr>
-                                <th>账户</th>
-                                <th>充值</th>
-                                <th>提现</th>
-                                <th>净投入</th>
-                                <th>已平仓盈亏</th>
-                                <th>持仓估值</th>
-                                <th>持仓浮盈</th>
-                            </tr>
-                        </thead>
-                        <tbody id="trade-stats-body"></tbody>
-                    </table>
-                </div>
-            </div>
-        </section>
-
         <section class="group filter-group">
             <div class="filter-body">
                 <div class="content-split">
@@ -44,6 +20,7 @@
                             <button data-tab="history">历史</button>
                             <button data-tab="query">查询</button>
                             <button data-tab="daily">每日策略</button>
+                            <button data-tab="trade">交易</button>
                         </nav>
                         <div class="tab-body">
                             <div class="tab-page active" id="tab-stock"></div>
@@ -53,6 +30,25 @@
                             <div class="tab-page" id="tab-query"></div>
                             <div class="tab-page" id="tab-daily">
                                 <div class="daily-status" id="daily-status">尚未运行每日策略</div>
+                            </div>
+                            <div class="tab-page" id="tab-trade">
+                                <table class="data-table trade-table">
+                                    <thead>
+                                        <tr>
+                                            <th>账户</th>
+                                            <th>充值</th>
+                                            <th>提现</th>
+                                            <th>净投入</th>
+                                            <th>已平仓盈亏</th>
+                                            <th>持仓估值</th>
+                                            <th>持仓浮盈</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="trade-stats-body"></tbody>
+                                </table>
+                                <div class="trade-tab-actions">
+                                    <button id="btn-migrate" class="trade-upload-btn">上传交易流水</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -78,6 +74,6 @@
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261207v"></script>
+    <script src="app.js?v=20261207w"></script>
 </body>
 </html>

@@ -33,6 +33,7 @@ const TABS = [
     { key: 'history', label: '历史' },
     { key: 'query', label: '查询' },
     { key: 'daily', label: '每日策略' },
+    { key: 'trade', label: '交易' },
 ];
 
 const STATUS_TEXT = {
@@ -53,6 +54,7 @@ const JOB_LABEL = {
 const state = {
     items: { stock: [], etf: [], holding: [], history: [], query: [] },
     daily: null,
+    tradeAccounts: 0,
     screenDate: null,
     activeTab: 'stock',
     selected: null,
@@ -196,6 +198,7 @@ function makeTable(columns) {
 
 function buildTables() {
     TABS.forEach((def) => {
+        if (def.key === 'trade') return;
         const page = $(`#tab-${def.key}`);
         if (def.key === 'daily') {
             page.appendChild(makeTable(DAILY_COLUMNS));
@@ -212,6 +215,7 @@ function updateTabLabels() {
         holding: state.items.holding.length,
         history: state.items.history.length,
         query: state.items.query.length,
+        trade: state.tradeAccounts,
     };
     TABS.forEach((def) => {
         const btn = $(`#tabs button[data-tab="${def.key}"]`);
@@ -331,6 +335,7 @@ function switchTab(tabKey) {
     $all('.tab-page').forEach((page) => {
         page.classList.toggle('active', page.id === `tab-${tabKey}`);
     });
+    if (tabKey === 'trade') refreshTradeStats();
 }
 
 function setupTabs() {
@@ -1133,6 +1138,8 @@ async function refreshTradeStats() {
         }
 
         tbody.innerHTML = rows.join('');
+        state.tradeAccounts = accounts.length;
+        updateTabLabels();
         appendLog(`交易盈亏统计完成，共 ${accounts.length} 个账户`);
     } catch (err) {
         appendLog(`交易盈亏统计失败: ${err.message}`);
@@ -1263,7 +1270,7 @@ async function refreshCurrentTab() {
         }
     } else if (state.activeTab === 'daily') {
         renderDaily();
-    } else {
+    } else if (state.activeTab !== 'trade') {
         renderStandardTab(state.activeTab);
     }
     refreshTradeStats();
