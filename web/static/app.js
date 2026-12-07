@@ -63,6 +63,8 @@ const state = {
     klineReady: false,
     klinePending: null,
     toastTimer: null,
+    tradeUploadBusy: false,
+    uploadHideTimer: null,
 };
 
 function $(selector, root = document) {
@@ -303,17 +305,33 @@ function setupTabs() {
 
 /* ---------- 总分趋势图 ---------- */
 
+function fitScoreChart() {
+    const chart = state.scoreChart;
+    const dom = $('#score-chart');
+    if (!chart || !dom || !dom.clientWidth || !dom.clientHeight) return;
+    if (Math.abs(chart.getWidth() - dom.clientWidth) > 1 ||
+        Math.abs(chart.getHeight() - dom.clientHeight) > 1) {
+        chart.resize();
+    }
+}
+
 function initScoreChart() {
-    state.scoreChart = echarts.init($('#score-chart'));
+    const dom = $('#score-chart');
+    state.scoreChart = echarts.init(dom);
     state.scoreChart.clear();
-    window.addEventListener('resize', () => {
-        if (state.scoreChart) state.scoreChart.resize();
-    });
+
+    const resize = () => fitScoreChart();
+    // 容器尺寸变化（交易统计异步加载、窗口缩放等）时让图表跟随
+    if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(resize).observe(dom);
+    }
+    window.addEventListener('resize', resize);
 }
 
 function renderEmptyChart(text) {
     const chart = state.scoreChart;
     if (!chart) return;
+    fitScoreChart();
     chart.clear();
     chart.setOption({
         title: {
@@ -361,6 +379,7 @@ function showScoreHistory(item) {
                 return;
             }
             chart.clear();
+            fitScoreChart();
             chart.setOption({
                 animation: false,
                 title: {
@@ -369,7 +388,7 @@ function showScoreHistory(item) {
                     top: 2,
                     textStyle: { color: '#000000', fontSize: 11, fontWeight: 'normal' },
                 },
-                grid: { left: 44, right: 16, top: 26, bottom: 34 },
+                grid: { left: 44, right: 16, top: 26, bottom: 8, containLabel: true },
                 tooltip: {
                     trigger: 'axis',
                     backgroundColor: '#ffffff',
@@ -379,7 +398,13 @@ function showScoreHistory(item) {
                 xAxis: {
                     type: 'category',
                     data: points.map((p) => p.date.slice(5)),
-                    axisLabel: { color: '#333333', fontSize: 10, rotate: 30 },
+                    axisLabel: {
+                        color: '#333333',
+                        fontSize: 10,
+                        rotate: 30,
+                        margin: 8,
+                        hideOverlap: true,
+                    },
                     axisLine: { lineStyle: { color: '#a0a0a0' } },
                     axisTick: { lineStyle: { color: '#a0a0a0' } },
                 },
@@ -872,10 +897,161 @@ async function refreshTradeStats() {
     }
 }
 
-function unsupportedAction(name) {
-    const msg = `${name} 在 Web 端暂未开放，请使用桌面版操作`;
-    appendLog(msg);
-    toast(msg, 'warning');
+/* ---------- 交易流水上传 ---------- */
+
+function setTradeUploadBusy(busy) {
+    state.tradeUploadBusy = busy;
+    const btn = $('#btn-migrate');
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.textContent = busy ? '上传处理中…' : '上传交易流水';
+}
+
+function chooseTradeFile() {
+    if (state.tradeUploadBusy) return;
+    const input = $('#trade-file');
+    input.value = '';
+    input.click();
+}
+
+const UPLOAD_AUTO_HIDE_MS = 10000;
+
+function positionUploadFloat() {
+    const float = $('#upload-float');
+    const jobFloat = $('#job-float');
+    // 与筛选任务浮层同时出现时向上错开，避免相互遮挡
+    const offset = jobFloat && !jobFloat.hidden ? jobFloat.offsetHeight + 8 : 0;
+    float.style.bottom = `${16 + offset}px`;
+}
+
+function clearUploadHideTimer() {
+    if (state.uploadHideTimer) {
+        clearTimeout(state.uploadHideTimer);
+        state.uploadHideTimer = null;
+    }
+}
+
+function showUploadProgress(filename) {
+    clearUploadHideTimer();
+    $('#upload-status').textContent = '上传处理中…';
+    $('#upload-status').className = 'job-status running';
+    $('#upload-message').textContent = '正在解析并写入交易流水…';
+    $('#upload-foot').textContent = filename;
+    $('#upload-progress').style.width = '30%';
+    $('#upload-close').hidden = true;
+    $('#upload-float').hidden = false;
+    positionUploadFloat();
+}
+
+function scheduleUploadHide() {
+    clearUploadHideTimer();
+    state.uploadHideTimer = setTimeout(hideUploadFloat, UPLOAD_AUTO_HIDE_MS);
+}
+
+function showUploadResult(data) {
+    clearUploadHideTimer();
+    const status = $('#upload-status');
+    const message = $('#upload-message');
+
+    if (!data || data.error) {
+        status.textContent = '失败';
+        status.className = 'job-status failed';
+        message.innerHTML =
+            `<div class="upload-errors">${escapeHtml((data && data.error) || '上传处理失败')}</div>`;
+    } else {
+        status.textContent = '已完成';
+        status.className = 'job-status succeeded';
+        const lines = [
+            `新增 ${data.inserted || 0} 条 · 删除临时 ${data.deleted_temp || 0} 条`,
+            `跳过重复 ${data.duplicates || 0} 条 · 无效 ${data.invalid || 0} 条 · 失败 ${data.failed || 0} 条`,
+        ];
+        let html = lines.map((line) =>
+            `<div class="upload-line">${escapeHtml(line)}</div>`).join('');
+        if (!data.temp_deleted) {
+            html += '<div class="upload-warn">临时交易记录未删除</div>';
+        }
+        const errors = data.errors || [];
+        if (errors.length) {
+            html += `<div class="upload-errors"><div>原因：</div>${
+                errors.map((msg) => `<div>${escapeHtml(msg)}</div>`).join('')
+            }</div>`;
+        }
+        message.innerHTML = html;
+        $('#upload-foot').textContent = data.filename || '';
+    }
+
+    $('#upload-progress').style.width = '100%';
+    $('#upload-close').hidden = false;
+    $('#upload-float').hidden = false;
+    positionUploadFloat();
+    scheduleUploadHide();
+}
+
+function hideUploadFloat() {
+    clearUploadHideTimer();
+    $('#upload-float').hidden = true;
+    refreshCurrentTab();
+}
+
+async function onTradeFileSelected(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file || state.tradeUploadBusy) return;
+    if (!/\.(xlsx|xls)$/i.test(file.name)) {
+        toast('仅支持 Excel 文件（.xlsx/.xls）', 'warning');
+        return;
+    }
+
+    setTradeUploadBusy(true);
+    showUploadProgress(file.name);
+    try {
+        const res = await fetch(
+            `${API_BASE}api/trades/import?filename=${encodeURIComponent(file.name)}`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: file,
+            }
+        );
+        const text = await res.text();
+        let data = null;
+        try {
+            data = text ? JSON.parse(text) : null;
+        } catch (e) {
+            data = text;
+        }
+        if (!res.ok) {
+            const detail = data && data.detail;
+            const message = (typeof detail === 'string' && detail) ||
+                (detail && detail.message) || `上传失败 (${res.status})`;
+            throw new Error(message);
+        }
+        showUploadResult(data);
+    } catch (err) {
+        showUploadResult({ error: err.message });
+        toast(`上传处理失败：${err.message}`, 'error');
+    } finally {
+        setTradeUploadBusy(false);
+    }
+}
+
+async function refreshCurrentTab() {
+    if (state.activeTab === 'holding' || state.activeTab === 'history') {
+        try {
+            const data = await apiFetch('api/holdings-history');
+            state.items.holding = data.holding || [];
+            state.items.history = data.history || [];
+            renderStandardTab('holding');
+            renderStandardTab('history');
+        } catch (e) {
+            /* 刷新失败时保留原数据 */
+        }
+    } else if (state.activeTab === 'daily') {
+        renderDaily();
+    } else {
+        renderStandardTab(state.activeTab);
+    }
+    refreshTradeStats();
 }
 
 /* ---------- 初始化 ---------- */
@@ -886,9 +1062,13 @@ function bind(selector, event, handler) {
 }
 
 function setupButtons() {
-    bind('#btn-migrate', 'click', () => unsupportedAction('迁移交易流水'));
+    bind('#btn-migrate', 'click', chooseTradeFile);
+    bind('#upload-close', 'click', hideUploadFloat);
     bind('#btn-query', 'click', onQuery);
     bind('#btn-cancel', 'click', cancelJob);
+
+    const tradeFile = $('#trade-file');
+    if (tradeFile) tradeFile.addEventListener('change', onTradeFileSelected);
 
     bind('#query-code', 'keydown', (event) => {
         if (event.key === 'Enter') onQuery();

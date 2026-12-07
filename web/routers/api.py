@@ -1,15 +1,25 @@
 # -*- coding: utf-8 -*-
 """短接口路由：查询、K线、止损、总分历史、交易流水。"""
 
+import os
+import shutil
+import tempfile
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
 
+from data.migrate_trades import migrate_trade_records_detailed
 from services import kline, query, screening, trades
 from utils.errors import StockNotFound, TradeError
+from utils.logger import get_logger
 from web.schemas import TradeBuyRequest, TradeSellRequest
 
 router = APIRouter(prefix='/api', tags=['trading'])
+logger = get_logger(__name__)
+
+# 与 nginx 的 client_max_body_size（105m）对齐，服务端限制为 20MB
+MAX_TRADE_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
 @router.get('/holdings-history')
@@ -62,6 +72,40 @@ def get_score_history(code: str,
 def get_trade_stats():
     """各账户现金流水、已实现盈亏与持仓浮盈统计。"""
     return trades.get_trade_stats()
+
+
+@router.post('/trades/import')
+async def import_trade_records(request: Request,
+                               filename: str = Query(default='trades.xlsx')):
+    """上传 Excel 交易流水，保存到临时目录后执行迁移并返回统计结果。"""
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ('.xlsx', '.xls'):
+        raise HTTPException(status_code=400, detail='仅支持 Excel 文件（.xlsx/.xls）')
+
+    body = await request.body()
+    if not body:
+        raise HTTPException(status_code=400, detail='上传文件为空')
+    if len(body) > MAX_TRADE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413,
+                            detail='文件超过 20MB 限制，请拆分后再上传')
+
+    tmp_dir = tempfile.mkdtemp(prefix='trade_import_')
+    tmp_path = os.path.join(tmp_dir, 'trades' + ext)
+    try:
+        with open(tmp_path, 'wb') as fh:
+            fh.write(body)
+        result = await run_in_threadpool(migrate_trade_records_detailed, tmp_path)
+    except Exception as exc:
+        logger.exception('交易流水导入失败')
+        raise HTTPException(status_code=500, detail=f'交易流水处理失败：{exc}')
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    logger.info(
+        '交易流水导入完成：新增 %s，删除临时 %s，重复 %s，无效 %s，失败 %s',
+        result['inserted'], result['deleted_temp'], result['duplicates'],
+        result['invalid'], result['failed'])
+    return {'ok': not result['errors'], 'filename': filename, **result}
 
 
 @router.post('/trades/buy')

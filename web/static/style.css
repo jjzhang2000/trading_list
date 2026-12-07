@@ -444,6 +444,30 @@ input[type="checkbox"] {
 
 .context-menu button:hover { background: #cce8ff; border: none; }
 
+#upload-float {
+    z-index: 1501;
+}
+
+#upload-float .job-float-message {
+    max-height: 120px;
+    overflow: auto;
+    line-height: 1.5;
+}
+
+#upload-float .upload-line {
+    white-space: nowrap;
+}
+
+#upload-float .upload-warn {
+    color: #b36b00;
+}
+
+#upload-float .upload-errors {
+    margin-top: 4px;
+    color: var(--down);
+    word-break: break-all;
+}
+
 .toast {
     position: fixed;
     right: 18px;

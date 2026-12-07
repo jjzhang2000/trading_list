@@ -177,41 +177,71 @@ def _load_existing_keys(conn, account: str) -> set:
     return set(cursor.fetchall())
 
 
-def migrate_trade_records(excel_path: str = EXCEL_PATH, db_path: str = DB_PATH) -> Tuple[int, int]:
+def migrate_trade_records_detailed(excel_path: str = EXCEL_PATH,
+                                   db_path: str = DB_PATH) -> dict:
     """
-    从 Excel 迁移交易流水到数据库
-
-    Args:
-        excel_path: Excel 文件路径
-        db_path: 数据库路径
+    从 Excel 迁移交易流水，并返回结构化的处理结果。
 
     Returns:
-        (新插入记录数, 跳过的重复记录数)
+        {
+            'inserted': 新增记录数,
+            'duplicates': 跳过的重复记录数,
+            'invalid': 跳过的问题记录数（缺成交日期等）,
+            'failed': 处理异常的记录数,
+            'deleted_temp': 删除的临时记录数,
+            'temp_deleted': 是否已执行临时记录删除,
+            'accounts': [{account, inserted, duplicates, invalid, failed}, ...],
+            'errors': [错误原因摘要, ...],
+        }
     """
     create_trade_table(db_path)
 
     conn = connect_db(db_path)
     cursor = conn.cursor()
 
-    inserted_total = 0
-    skipped_total = 0
+    result = {
+        'inserted': 0,
+        'duplicates': 0,
+        'invalid': 0,
+        'failed': 0,
+        'deleted_temp': 0,
+        'temp_deleted': False,
+        'accounts': [],
+        'errors': [],
+    }
 
     try:
         name_code_map = _load_name_code_map(conn)
 
         for sheet, account in SHEET_ACCOUNTS:
-            df = pd.read_excel(excel_path, sheet_name=sheet)
+            stats = {'account': account, 'inserted': 0, 'duplicates': 0,
+                     'invalid': 0, 'failed': 0}
+            try:
+                df = pd.read_excel(excel_path, sheet_name=sheet)
+            except Exception as exc:
+                result['errors'].append(
+                    f'账户[{account}] 读取工作表「{sheet}」失败：{exc}')
+                result['accounts'].append(stats)
+                continue
+
             existing_keys = _load_existing_keys(conn, account)
 
             records = []
-            skipped = 0
-            for _, row in df.iterrows():
-                rec = _normalize_row(row, account, name_code_map)
+            for excel_row, (_, row) in enumerate(df.iterrows(), start=2):
+                try:
+                    rec = _normalize_row(row, account, name_code_map)
+                except Exception as exc:
+                    stats['failed'] += 1
+                    if len(result['errors']) < 20:
+                        result['errors'].append(
+                            f'账户[{account}] 第 {excel_row} 行处理失败：{exc}')
+                    continue
                 if rec is None:
+                    stats['invalid'] += 1
                     continue
                 key = rec[1:]  # 去掉 account，与库中读取的指纹对齐
                 if key in existing_keys:
-                    skipped += 1
+                    stats['duplicates'] += 1
                     continue
                 records.append(rec)
                 existing_keys.add(key)
@@ -224,22 +254,48 @@ def migrate_trade_records(excel_path: str = EXCEL_PATH, db_path: str = DB_PATH) 
                 ''', records)
                 conn.commit()
 
-            inserted_total += len(records)
-            skipped_total += skipped
-            logger.info(f"账户[{account}] 迁移完成：新增 {len(records)} 条，跳过重复 {skipped} 条")
+            stats['inserted'] = len(records)
+            for field in ('inserted', 'duplicates', 'invalid', 'failed'):
+                result[field] += stats[field]
+            result['accounts'].append(stats)
+            logger.info(
+                f"账户[{account}] 迁移完成：新增 {stats['inserted']} 条，"
+                f"跳过重复 {stats['duplicates']} 条，跳过无效 {stats['invalid']} 条，"
+                f"处理失败 {stats['failed']} 条")
 
-        # 迁移完成后，删除所有临时交易记录（GUI右键买卖产生）
-        cursor.execute(
-            "DELETE FROM trade_records WHERE business_name IN ('证券买入(临时)', '证券卖出(临时)')"
-        )
-        deleted_temp = cursor.rowcount
-        conn.commit()
-        if deleted_temp > 0:
-            logger.info(f"已删除 {deleted_temp} 条临时交易记录")
+        # 只有全部工作表都正常处理时才删除临时交易，避免文件有问题导致数据丢失
+        if not result['errors'] and result['failed'] == 0:
+            cursor.execute(
+                "DELETE FROM trade_records WHERE business_name IN "
+                "('证券买入(临时)', '证券卖出(临时)')"
+            )
+            result['deleted_temp'] = cursor.rowcount
+            result['temp_deleted'] = True
+            conn.commit()
+            if result['deleted_temp'] > 0:
+                logger.info(f"已删除 {result['deleted_temp']} 条临时交易记录")
+        else:
+            result['errors'].append('存在读取或处理失败的记录，已保留临时交易记录')
     finally:
         conn.close()
 
-    return inserted_total, skipped_total
+    return result
+
+
+def migrate_trade_records(excel_path: str = EXCEL_PATH,
+                          db_path: str = DB_PATH) -> Tuple[int, int]:
+    """
+    从 Excel 迁移交易流水到数据库
+
+    Args:
+        excel_path: Excel 文件路径
+        db_path: 数据库路径
+
+    Returns:
+        (新插入记录数, 跳过的重复记录数)
+    """
+    result = migrate_trade_records_detailed(excel_path, db_path)
+    return result['inserted'], result['duplicates']
 
 
 def get_bank_cash_stats(db_path: str = DB_PATH) -> list:

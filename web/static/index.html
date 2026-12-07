@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261207k">
+    <link rel="stylesheet" href="style.css?v=20261207n">
 </head>
 <body>
     <div class="workspace">
@@ -12,7 +12,7 @@
         <section class="group">
             <div class="trade-body">
                 <div class="button-column">
-                    <button id="btn-migrate">迁移交易流水</button>
+                    <button id="btn-migrate">上传交易流水</button>
                 </div>
                 <div class="trade-stats-wrap">
                     <table class="trade-table">
@@ -94,9 +94,24 @@
     </div>
 
     <div class="context-menu" id="context-menu" hidden></div>
+    <div class="job-float" id="upload-float" hidden>
+        <div class="job-float-head">
+            <span class="job-title">上传交易流水</span>
+            <span class="job-status" id="upload-status"></span>
+        </div>
+        <div class="progress">
+            <div class="progress-bar" id="upload-progress"></div>
+        </div>
+        <div class="job-float-message" id="upload-message"></div>
+        <div class="job-float-foot">
+            <span class="progress-text" id="upload-foot"></span>
+            <button id="upload-close" class="small" hidden>关闭</button>
+        </div>
+    </div>
+    <input type="file" id="trade-file" accept=".xlsx,.xls" hidden>
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261207k"></script>
+    <script src="app.js?v=20261207n"></script>
 </body>
 </html>
