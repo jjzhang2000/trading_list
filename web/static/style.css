@@ -112,21 +112,7 @@ input[type="checkbox"] {
 }
 
 .group {
-    position: relative;
-    border: 1px solid var(--border);
-    padding: 12px 10px 10px;
-    background: var(--panel);
     margin-top: 5px;
-}
-
-.group-title {
-    position: absolute;
-    top: -8px;
-    left: 9px;
-    padding: 0 4px;
-    background: var(--panel);
-    font-size: 12px;
-    color: var(--text);
 }
 
 .button-column {
@@ -292,8 +278,8 @@ input[type="checkbox"] {
 .notebook {
     flex: 3;
     min-height: 0;
-    /* 表格区域高度减少 3 行（约 66px），多出的空间让给下方总分图 */
-    max-height: calc(60% - 66px);
+    /* 刚好容纳 15 整行：标签栏 26.2px + 表头 21.5px + 15 × 22px 行高 */
+    max-height: 377.7px;
     display: flex;
     flex-direction: column;
 }
