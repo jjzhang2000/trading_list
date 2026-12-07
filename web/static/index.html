@@ -4,9 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261206e">
+    <link rel="stylesheet" href="style.css?v=20261207a">
 </head>
 <body>
+    <div class="workspace">
     <main class="app">
         <section class="group">
             <span class="group-title">交易</span>
@@ -83,14 +84,12 @@
         </section>
     </main>
 
-    <div class="kline-overlay" id="kline-overlay" hidden>
-        <div class="kline-panel" role="dialog" aria-modal="true" aria-labelledby="kline-title">
-            <div class="kline-panel-head">
-                <span id="kline-title">K线图</span>
-                <button id="kline-close" class="kline-close" type="button">关闭</button>
-            </div>
-            <iframe id="kline-frame" title="K线图"></iframe>
+    <section class="right-pane" id="right-pane">
+        <div class="kline-placeholder" id="kline-placeholder">
+            <div>点击左侧股票查看 K 线</div>
         </div>
+        <iframe id="kline-frame" title="K线图" src="kline.html?v=20261207a"></iframe>
+    </section>
     </div>
 
     <div class="job-float" id="job-float" hidden>
@@ -112,6 +111,6 @@
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261206e"></script>
+    <script src="app.js?v=20261207a"></script>
 </body>
 </html>

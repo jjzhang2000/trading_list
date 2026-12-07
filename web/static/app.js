@@ -60,6 +60,8 @@ const state = {
     scoreChart: null,
     scoreToken: 0,
     scoreAbort: null,
+    klineReady: false,
+    klinePending: null,
     toastTimer: null,
 };
 
@@ -427,44 +429,42 @@ function selectRow(tabKey, index, openKline) {
 }
 
 function openKlineWindow(item) {
-    const overlay = $('#kline-overlay');
     const frame = $('#kline-frame');
-    if (!overlay || !frame) return;
+    if (!frame) return;
 
-    const code = String(item.code);
-    const name = item.name || '';
-    $('#kline-title').textContent = `${code} ${name} - K线图`.replace(/\s+-/, ' -');
+    const payload = {
+        type: 'loadStock',
+        code: String(item.code),
+        name: item.name || '',
+    };
+    state.klinePending = payload;
 
-    // 同一只股票不重复加载 iframe，避免点击/轮询导致反复刷新
-    if (frame.dataset.code !== code) {
-        frame.dataset.code = code;
-        frame.src = `kline.html?code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`;
+    if (state.klineReady && frame.contentWindow) {
+        frame.contentWindow.postMessage(payload, window.location.origin);
+        state.klinePending = null;
     }
-    overlay.hidden = false;
+
+    const placeholder = $('#kline-placeholder');
+    if (placeholder) placeholder.hidden = true;
 }
 
-function closeKlinePanel() {
-    const overlay = $('#kline-overlay');
+function setupKlineFrame() {
     const frame = $('#kline-frame');
-    if (!overlay) return;
-    overlay.hidden = true;
-    if (frame) {
-        frame.src = 'about:blank';
-        delete frame.dataset.code;
-    }
-}
+    if (!frame) return;
 
-function setupKlinePanel() {
-    bind('#kline-close', 'click', closeKlinePanel);
-    const overlay = $('#kline-overlay');
-    if (overlay) {
-        overlay.addEventListener('click', (event) => {
-            if (event.target === overlay) closeKlinePanel();
-        });
+    const onLoad = () => {
+        state.klineReady = true;
+        if (state.klinePending && frame.contentWindow) {
+            frame.contentWindow.postMessage(state.klinePending, window.location.origin);
+            state.klinePending = null;
+        }
+    };
+
+    frame.addEventListener('load', onLoad);
+    // iframe 可能在脚本绑定前就加载完成
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') {
+        onLoad();
     }
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && overlay && !overlay.hidden) closeKlinePanel();
-    });
 }
 
 function setupRowEvents() {
@@ -855,7 +855,7 @@ function setupButtons() {
     bind('#query-code', 'keydown', (event) => {
         if (event.key === 'Enter') onQuery();
     });
-    setupKlinePanel();
+    setupKlineFrame();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

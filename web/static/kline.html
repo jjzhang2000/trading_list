@@ -18,13 +18,15 @@
         #header {
             background: #252526;
             border-bottom: 1px solid #3c3c3c;
-            padding: 12px 16px;
+            padding: 10px 12px;
             font-size: 16px;
             font-weight: bold;
             flex-shrink: 0;
             display: flex;
             align-items: center;
-            gap: 100px;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px 24px;
         }
         .vegas-toggle {
             font-size: 14px;
@@ -42,7 +44,8 @@
         .header-controls {
             display: flex;
             align-items: center;
-            gap: 16px;
+            flex-wrap: wrap;
+            gap: 8px 14px;
         }
         .bollinger-bandwidth {
             font-variant-numeric: tabular-nums;
@@ -134,6 +137,7 @@
         let atrStopSeries = null;
         let currentAtrStopData = null;
         let currentVpSlopeData = null;
+        let loadSeq = 0;
         let uiState = { vegas: false, bollinger: false, ama: false, visibleFrom: null, visibleTo: null };
         let rangeSaveTimer = null;
         
@@ -611,9 +615,11 @@
         }
 
         async function showStock(stockCode, stockName) {
+            const seq = ++loadSeq;
             try {
                 await waitForApi();
                 await uiStateReady;
+                if (seq !== loadSeq) return;
                 
                 // 更新标题
                 document.getElementById('header-title').textContent = `${stockCode} / ${stockName}`;
@@ -622,13 +628,14 @@
                 currentStockCode = stockCode;
                 currentStockName = stockName;
                 
-                // 如果chart未初始化，先初始化
+                // 如果chart未初始化，先初始化；后续切换只更新数据，不重建实例
                 if (!chart) {
                     initChart();
                 }
                 
                 // 加载数据（加载完整历史，缩放时由图表自行调整可见区间）
                 const result = await fetchKlineData(stockCode, 2000);
+                if (seq !== loadSeq) return;
                 if (result && result.length > 0) {
                     const candles = result.map(d => ({
                         time: d.date, open: d.open,
@@ -714,6 +721,7 @@
                 
                 // 加载持仓 ATRx3 止损信息（仅持仓股可用，口径与持仓tab加粗一致）
                 const atrInfo = await fetchAtrStopInfo(stockCode);
+                if (seq !== loadSeq) return;
                 const atrCb = document.getElementById('atr-stop-checkbox');
                 const atrLabel = document.getElementById('atr-stop-label');
                 const atrValue = document.getElementById('atr-stop-value');
@@ -776,6 +784,15 @@
         // ATRx3止损线复选框切换事件（仅持仓股可用，不持久化选中状态）
         document.getElementById('atr-stop-checkbox').addEventListener('change', () => {
             updateAtrStopSeries();
+        });
+
+        // 父页面通过 postMessage 切换股票，复用同一个 chart 实例
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data || {};
+            if (data.type === 'loadStock' && data.code) {
+                showStock(String(data.code), String(data.name || data.code));
+            }
         });
 
         // 从 URL 参数读取股票代码，例如 kline.html?code=600000&name=浦发银行
