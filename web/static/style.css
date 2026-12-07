@@ -309,6 +309,8 @@ input[type="checkbox"] {
 .notebook {
     flex: 3;
     min-height: 0;
+    /* 表格区域高度减少 3 行（约 66px），多出的空间让给下方总分图 */
+    max-height: calc(60% - 66px);
     display: flex;
     flex-direction: column;
 }

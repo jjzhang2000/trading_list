@@ -22,9 +22,13 @@
 
 import argparse
 
-from analyze_trades import load_name_map
-from backtest_five_indicator import load_ohlc, compute_signals
+import pandas as pd
+
+from analyze_trades import DB_PATH, load_name_map
+from backtest_five_indicator import compute_signals
 from backtest_regime import load_benchmark
+from data.db import connect_db
+from utils.errors import TaskCancelled
 
 BENCH_CODE = '000300'
 N_MIN = 10
@@ -48,14 +52,35 @@ def market_regime(bench, target_date):
     return ('牛' if is_bull else '熊'), close_val, ma_val
 
 
-def scan_candidates(target, groups, name_map):
-    """扫描目标交易日满足入场条件的股票，返回候选列表（按乖离率升序）。"""
+def _iter_stock_frames(conn):
+    """逐只读取 60 开头股票的日线，避免一次性把全市场数据读入内存。"""
+    codes = [row[0] for row in conn.execute(
+        "SELECT DISTINCT stock_code FROM stock_daily "
+        "WHERE stock_code LIKE '60%' ORDER BY stock_code"
+    )]
+    for code in codes:
+        df = pd.read_sql_query(
+            "SELECT stock_code, date, open, high, low, close FROM stock_daily "
+            "WHERE stock_code = ? ORDER BY date",
+            conn, params=(code,),
+        )
+        yield code, df.reset_index(drop=True)
+
+
+def scan_candidates(target, frames, name_map, total=0,
+                    progress=None, is_cancelled=None):
+    """逐只扫描目标交易日满足入场条件的股票，返回候选列表（按乖离率升序）。"""
     rows = []
     total_valid = 0
     five_ok = 0
     streak_ok = 0
 
-    for code, g in groups.items():
+    for idx, (code, g) in enumerate(frames, 1):
+        if is_cancelled and is_cancelled():
+            raise TaskCancelled()
+        if progress and total and (idx % 20 == 0 or idx == total):
+            progress(idx, total, f'扫描个股 {idx}/{total}')
+
         # 定位 target 在个股日线中的位置；停牌/未上市（当日无数据）跳过
         date_list = g['date'].tolist()
         if target not in date_list:
@@ -101,47 +126,86 @@ def scan_candidates(target, groups, name_map):
     return rows, total_valid, five_ok, streak_ok
 
 
-def run_daily_target(target_date=None):
-    """执行每日策略，返回结构化结果 dict（供 CLI 打印与 GUI 展示复用）。
+def run_daily_target(target_date=None, log=None, progress=None,
+                     is_cancelled=None):
+    """执行每日策略，返回结构化结果 dict（供 CLI 打印与 GUI/Web 展示复用）。
 
     Args:
         target_date: 基准日期（YYYY-MM-DD），None 表示数据库最新交易日。
+        log: 可选的日志回调。
+        progress: 可选的进度回调 (current, total, message)。
+        is_cancelled: 可选的取消检查回调。
 
     Returns:
         dict，含 benchmark 择时、各阶段计数与候选列表：
             target / date_min / date_max / regime / bench_close / bench_ma /
             total_stocks / total_valid / five_ok / streak_ok / candidates
     """
+    log = log or (lambda _message: None)
+    progress = progress or (lambda _current, _total, _message: None)
+
     name_map = load_name_map()
     bench = load_benchmark(BENCH_CODE)
-    date_min, date_max, groups = load_ohlc()
 
-    target = target_date or date_max
+    conn = connect_db(DB_PATH)
+    try:
+        date_min, date_max = conn.execute(
+            "SELECT MIN(date), MAX(date) FROM stock_daily "
+            "WHERE stock_code LIKE '60%'"
+        ).fetchone()
+        total_stocks = conn.execute(
+            "SELECT COUNT(DISTINCT stock_code) FROM stock_daily "
+            "WHERE stock_code LIKE '60%'"
+        ).fetchone()[0] or 0
+        target = target_date or date_max
 
-    # 基准指数（000300）尚未入库时给出明确提示，避免后续对空 DataFrame 取 [-1] 崩溃
-    if bench is None or bench.empty:
-        return {
-            'target': target,
-            'date_min': date_min,
-            'date_max': date_max,
-            'regime': '?',
-            'bench_close': None,
-            'bench_ma': None,
-            'error': '数据库无 000300（沪深300指数）数据，请先运行「提取股票数据」',
-            'total_stocks': len(groups),
-            'total_valid': 0,
-            'five_ok': 0,
-            'streak_ok': 0,
-            'candidates': [],
-        }
+        if not date_max:
+            return {
+                'target': target,
+                'date_min': None,
+                'date_max': None,
+                'regime': '?',
+                'bench_close': None,
+                'bench_ma': None,
+                'error': '数据库中没有 60 开头的股票日线数据，请先运行「提取股票数据」',
+                'total_stocks': 0,
+                'total_valid': 0,
+                'five_ok': 0,
+                'streak_ok': 0,
+                'candidates': [],
+            }
 
-    regime, bench_close, bench_ma = market_regime(bench, target)
+        # 基准指数（000300）尚未入库时给出明确提示，避免后续对空 DataFrame 取 [-1] 崩溃
+        if bench is None or bench.empty:
+            return {
+                'target': target,
+                'date_min': date_min,
+                'date_max': date_max,
+                'regime': '?',
+                'bench_close': None,
+                'bench_ma': None,
+                'error': '数据库无 000300（沪深300指数）数据，请先运行「提取股票数据」',
+                'total_stocks': total_stocks,
+                'total_valid': 0,
+                'five_ok': 0,
+                'streak_ok': 0,
+                'candidates': [],
+            }
 
-    rows = []
-    total_valid = five_ok = streak_ok = 0
-    # 熊市直接空仓，不扫描个股，避免无谓的全量指标重算
-    if regime == '牛':
-        rows, total_valid, five_ok, streak_ok = scan_candidates(target, groups, name_map)
+        regime, bench_close, bench_ma = market_regime(bench, target)
+
+        rows = []
+        total_valid = five_ok = streak_ok = 0
+        # 熊市直接空仓，不扫描个股，避免无谓的全量指标重算
+        if regime == '牛':
+            log(f'开始扫描 {total_stocks} 只个股...')
+            rows, total_valid, five_ok, streak_ok = scan_candidates(
+                target, _iter_stock_frames(conn), name_map,
+                total=total_stocks, progress=progress,
+                is_cancelled=is_cancelled,
+            )
+    finally:
+        conn.close()
 
     return {
         'target': target,
@@ -150,7 +214,7 @@ def run_daily_target(target_date=None):
         'regime': regime,
         'bench_close': bench_close,
         'bench_ma': bench_ma,
-        'total_stocks': len(groups),
+        'total_stocks': total_stocks,
         'total_valid': total_valid,
         'five_ok': five_ok,
         'streak_ok': streak_ok,

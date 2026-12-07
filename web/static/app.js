@@ -56,7 +56,7 @@ const state = {
     screenDate: null,
     activeTab: 'stock',
     selected: null,
-    job: { id: null, active: false, timer: null, hideTimer: null },
+    job: { id: null, active: false, timer: null, hideTimer: null, failures: 0 },
     scoreChart: null,
     scoreToken: 0,
     scoreAbort: null,
@@ -655,6 +655,7 @@ function renderJob(job) {
 function beginTracking(jobId) {
     state.job.id = jobId;
     state.job.active = true;
+    state.job.failures = 0;
     if (state.job.timer) {
         clearTimeout(state.job.timer);
         state.job.timer = null;
@@ -667,12 +668,35 @@ function beginTracking(jobId) {
     pollJob();
 }
 
+function failJobTracking(message) {
+    // 任务状态无法获取（服务重启/网络异常）时停止轮询，明确提示并关闭浮层
+    state.job.id = null;
+    state.job.active = false;
+    state.job.failures = 0;
+    if (state.job.timer) {
+        clearTimeout(state.job.timer);
+        state.job.timer = null;
+    }
+    $('#btn-cancel').hidden = true;
+    $('#job-status').textContent = '状态获取失败';
+    $('#job-status').className = 'job-status failed';
+    $('#progress-text').textContent = '';
+    $('#job-message').textContent = message;
+    toast(message, 'error');
+    scheduleJobFloatHide();
+}
+
 async function pollJob() {
     if (!state.job.id) return;
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), 10000);
     try {
         const job = await apiFetch(
-            `api/jobs/${state.job.id}?include_result=true&include_logs=true`
+            `api/jobs/${state.job.id}?include_result=true&include_logs=true`,
+            { signal: controller.signal }
         );
+        clearTimeout(abortTimer);
+        state.job.failures = 0;
         renderJob(job);
 
         if (['queued', 'running', 'cancelling'].includes(job.status)) {
@@ -683,6 +707,16 @@ async function pollJob() {
             handleJobFinished(job);
         }
     } catch (err) {
+        clearTimeout(abortTimer);
+        if (err.status === 404) {
+            failJobTracking('任务不存在，可能服务已重启，请重新发起');
+            return;
+        }
+        state.job.failures += 1;
+        if (state.job.failures >= 5) {
+            failJobTracking(`无法获取任务状态：${err.message}`);
+            return;
+        }
         state.job.timer = setTimeout(pollJob, 3000);
     }
 }
@@ -704,7 +738,11 @@ function handleJobFinished(job) {
             state.daily = job.result;
             renderDaily();
             switchTab('daily');
-            toast('每日策略计算完成', 'success');
+            if (job.result.error) {
+                toast(`每日策略失败：${job.result.error}`, 'error');
+            } else {
+                toast('每日策略计算完成', 'success');
+            }
         } else if (job.type === 'data-update' && job.result) {
             toast(
                 `数据更新完成：成功 ${job.result.success} 只，失败 ${job.result.fail} 只`,
