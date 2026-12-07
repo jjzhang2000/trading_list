@@ -42,6 +42,11 @@ def get_trade_stats() -> dict:
     return {'count': len(accounts), 'accounts': accounts}
 
 
+def get_latest_trade_date() -> Optional[str]:
+    """最新证券交易日期；银行转入转出按现有统计口径不计入。"""
+    return migrate_trades.get_latest_trade_date()
+
+
 def buy_stock(stock_code: str, date: Optional[str] = None,
               account: str = '40', quantity: int = 100) -> dict:
     """按最新收盘价记录临时买入交易。"""

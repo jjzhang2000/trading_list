@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261207w">
+    <link rel="stylesheet" href="style.css?v=20261207aa">
 </head>
 <body>
     <div class="workspace">
@@ -56,6 +56,11 @@
                     <div class="chart-wrap">
                         <div id="score-chart"></div>
                     </div>
+
+                    <div class="status-bar" id="status-bar">
+                        <span>最新股票 <b id="status-stock-date">--</b></span>
+                        <span>最近交易 <b id="status-trade-date">--</b></span>
+                    </div>
                 </div>
             </div>
         </section>
@@ -74,6 +79,6 @@
     <div class="toast" id="toast"></div>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261207w"></script>
+    <script src="app.js?v=20261207aa"></script>
 </body>
 </html>

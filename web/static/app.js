@@ -62,6 +62,7 @@ const state = {
     scoreChart: null,
     scoreToken: 0,
     scoreAbort: null,
+    scoreWatermark: null,
     klineReady: false,
     klinePending: null,
     toastTimer: null,
@@ -354,6 +355,41 @@ function fitScoreChart() {
         Math.abs(chart.getHeight() - dom.clientHeight) > 1) {
         chart.resize();
     }
+    positionScoreWatermark();
+}
+
+function positionScoreWatermark() {
+    const chart = state.scoreChart;
+    if (!chart || !state.scoreWatermark) return;
+
+    const gridModel = chart.getModel().getComponent('grid');
+    const rect = gridModel && gridModel.coordinateSystem
+        ? gridModel.coordinateSystem.getRect() : null;
+    if (!rect) return;
+
+    const text = state.scoreWatermark;
+    // 全角按 1、半角按 0.55 估算宽度，保证水印不超出绘图区
+    const units = Array.from(text)
+        .reduce((sum, ch) => sum + (ch.charCodeAt(0) > 0xff ? 1 : 0.55), 0);
+    const byHeight = rect.height * 0.16;
+    const byWidth = (rect.width - 24) / Math.max(units, 1);
+    const fontSize = Math.max(14, Math.min(42, Math.round(Math.min(byHeight, byWidth))));
+
+    chart.setOption({
+        graphic: [{
+            id: 'score-watermark',
+            type: 'text',
+            left: rect.x + 12,
+            top: rect.y + 12,
+            z: 0,
+            silent: true,
+            style: {
+                text,
+                fill: '#c8c8c8',
+                font: `900 ${fontSize}px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif`,
+            },
+        }],
+    });
 }
 
 function initScoreChart() {
@@ -372,6 +408,7 @@ function initScoreChart() {
 function renderEmptyChart(text) {
     const chart = state.scoreChart;
     if (!chart) return;
+    state.scoreWatermark = null;
     fitScoreChart();
     chart.clear();
     chart.setOption({
@@ -386,7 +423,7 @@ function renderEmptyChart(text) {
 
 function showScoreHistory(item) {
     const chart = state.scoreChart;
-    const title = `${item.code} ${item.name || ''}`.trim();
+    const watermark = item.name ? `${item.code} / ${item.name}` : item.code;
     if (!chart) return;
 
     // 新选择取消旧请求，并用 token 防止旧响应覆盖新图
@@ -421,14 +458,9 @@ function showScoreHistory(item) {
             }
             chart.clear();
             fitScoreChart();
+            state.scoreWatermark = watermark;
             chart.setOption({
                 animation: false,
-                title: {
-                    text: title,
-                    left: 6,
-                    top: 2,
-                    textStyle: { color: '#000000', fontSize: 11, fontWeight: 'normal' },
-                },
                 grid: { left: 44, right: 16, top: 26, bottom: 8, containLabel: true },
                 tooltip: {
                     trigger: 'axis',
@@ -471,6 +503,7 @@ function showScoreHistory(item) {
                     },
                 }],
             });
+            positionScoreWatermark();
         })
         .catch((err) => {
             if (token !== state.scoreToken) return;
@@ -689,7 +722,10 @@ function ensureFloat(key) {
 }
 
 function layoutFloats() {
-    let bottom = 16;
+    const bar = $('#status-bar');
+    const barTop = bar ? bar.getBoundingClientRect().top : null;
+    // 浮层始终显示在底部状态栏上方，避免遮挡日期
+    let bottom = barTop === null ? 16 : Math.max(16, window.innerHeight - barTop + 8);
     FLOAT_KEYS.forEach((key) => {
         const entry = floatPool.get(key);
         if (!entry || entry.el.hidden) return;
@@ -697,6 +733,8 @@ function layoutFloats() {
         bottom += entry.el.offsetHeight + 8;
     });
 }
+
+window.addEventListener('resize', layoutFloats);
 
 function hideFloat(key) {
     const entry = floatPool.get(key);
@@ -1005,6 +1043,7 @@ function handleJobFinished(job) {
     } else if (job.status === 'cancelled') {
         toast('任务已取消', 'warning');
     }
+    loadDates();
 }
 
 async function startJob(kind, { auto = false } = {}) {
@@ -1274,6 +1313,19 @@ async function refreshCurrentTab() {
         renderStandardTab(state.activeTab);
     }
     refreshTradeStats();
+    loadDates();
+}
+
+/* ---------- 状态栏日期 ---------- */
+
+async function loadDates() {
+    try {
+        const data = await apiFetch('api/status/dates');
+        $('#status-stock-date').textContent = data.stock_date || '--';
+        $('#status-trade-date').textContent = data.trade_date || '--';
+    } catch (err) {
+        appendLog(`状态日期获取失败: ${err.message}`);
+    }
 }
 
 /* ---------- 初始化 ---------- */
@@ -1301,6 +1353,8 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAllStandardTabs();
     renderDaily();
     refreshTradeStats();
+    loadDates();
+    setInterval(loadDates, 60000);
     loadStartupHoldings()
         .then(restoreLastJobs)
         // 页面加载/刷新后自动发起筛选；若已有任务在跑则静默接管

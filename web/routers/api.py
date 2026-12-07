@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from data.migrate_trades import migrate_trade_records_detailed
+from data.read_data import get_latest_trading_date
 from services import kline, query, screening, trades
 from utils.errors import StockNotFound, TradeError
 from utils.logger import get_logger
@@ -72,6 +73,15 @@ def get_score_history(code: str,
 def get_trade_stats():
     """各账户现金流水、已实现盈亏与持仓浮盈统计。"""
     return trades.get_trade_stats()
+
+
+@router.get('/status/dates')
+def get_status_dates():
+    """左侧状态栏：最新股票历史日期与最新证券交易日期。"""
+    return {
+        'stock_date': get_latest_trading_date(),
+        'trade_date': trades.get_latest_trade_date(),
+    }
 
 
 @router.post('/trades/import')

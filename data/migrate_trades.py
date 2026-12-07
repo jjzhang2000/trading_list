@@ -340,6 +340,30 @@ def get_bank_cash_stats(db_path: str = DB_PATH) -> list:
     return result
 
 
+def get_latest_trade_date(db_path: str = DB_PATH) -> Optional[str]:
+    """
+    获取最新证券交易日期（trade_records 中非银行资金流水的最大日期）。
+
+    与交易盈亏统计口径一致：银行转证券、证券转银行、银行转存、银行转取
+    属于资金流水，不计入证券交易日期。
+
+    Args:
+        db_path: 数据库路径
+
+    Returns:
+        最新交易日期字符串（YYYY-MM-DD）；无记录时返回 None
+    """
+    conn = connect_db(db_path)
+    try:
+        row = conn.execute(
+            "SELECT MAX(trade_date) FROM trade_records "
+            "WHERE business_name NOT IN ('银行转证券', '证券转银行', '银行转存', '银行转取')"
+        ).fetchone()
+        return row[0] if row and row[0] else None
+    finally:
+        conn.close()
+
+
 def get_trade_pnl_stats(db_path: str = DB_PATH) -> dict:
     """
     统计各账户已完成交易的盈亏之和（含资金类收支）
