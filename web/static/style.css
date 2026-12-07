@@ -444,6 +444,29 @@ input[type="checkbox"] {
     font-weight: normal;
 }
 
+.status-dates {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.status-icp {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.status-icp:hover {
+    color: var(--text);
+    text-decoration: underline;
+}
+
 .context-menu {
     position: fixed;
     z-index: 2000;

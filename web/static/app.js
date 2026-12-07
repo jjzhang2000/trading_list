@@ -461,7 +461,7 @@ function showScoreHistory(item) {
             state.scoreWatermark = watermark;
             chart.setOption({
                 animation: false,
-                grid: { left: 44, right: 16, top: 26, bottom: 8, containLabel: true },
+                grid: { left: 8, right: 16, top: 26, bottom: 8, containLabel: true },
                 tooltip: {
                     trigger: 'axis',
                     backgroundColor: '#ffffff',
