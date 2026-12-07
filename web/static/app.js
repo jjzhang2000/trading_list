@@ -205,12 +205,36 @@ function buildTables() {
     });
 }
 
+function updateTabLabels() {
+    const counts = {
+        stock: state.items.stock.length,
+        etf: state.items.etf.length,
+        holding: state.items.holding.length,
+        history: state.items.history.length,
+        query: state.items.query.length,
+    };
+    TABS.forEach((def) => {
+        const btn = $(`#tabs button[data-tab="${def.key}"]`);
+        if (!btn) return;
+        let label = def.label;
+        if (def.key === 'daily') {
+            const regime = state.daily && !state.daily.error ? state.daily.regime : null;
+            if (regime === '牛') label += '(牛市)';
+            else if (regime === '熊') label += '(熊市)';
+        } else {
+            label += `(${counts[def.key]})`;
+        }
+        if (btn.textContent !== label) btn.textContent = label;
+    });
+}
+
 function renderStandardTab(tabKey) {
     const tbody = $(`#tab-${tabKey} tbody`);
     const items = state.items[tabKey] || [];
 
     if (!items.length) {
         tbody.innerHTML = '';
+        updateTabLabels();
         return;
     }
 
@@ -233,6 +257,7 @@ function renderStandardTab(tabKey) {
             <td class="center total">${fmtInt(item.total)}</td>
         </tr>`;
     }).join('');
+    updateTabLabels();
 }
 
 function renderAllStandardTabs() {
@@ -240,6 +265,7 @@ function renderAllStandardTabs() {
 }
 
 function renderDaily() {
+    updateTabLabels();
     const statusEl = $('#daily-status');
     const tbody = $('#tab-daily tbody');
     const result = state.daily;
@@ -881,15 +907,37 @@ async function refreshTradeStats() {
         const data = await apiFetch('api/trades/stats');
         const accounts = data.accounts || [];
         const tbody = $('#trade-stats-body');
+        const fields = ['transfer_in', 'transfer_out', 'net_invest',
+                        'realized_pnl', 'market_value', 'floating_pnl'];
+        const totals = fields.reduce((acc, key) => {
+            acc[key] = accounts.reduce(
+                (sum, row) => sum + (Number(row[key]) || 0), 0);
+            return acc;
+        }, {});
 
-        tbody.innerHTML = accounts.length ? accounts.map((row) => `<tr>
-            <td>${escapeHtml(row.account)}</td>
-            <td>${fmtAmount(row.net_invest)}</td>
-            <td class="${row.realized_pnl < 0 ? 'negative' : ''}">${fmtAmount(row.realized_pnl)}</td>
-            <td>${fmtAmount(row.market_value)}</td>
-            <td class="${row.floating_pnl < 0 ? 'negative' : ''}">${fmtAmount(row.floating_pnl)}</td>
-        </tr>`).join('') : '';
+        const rows = accounts.map((row) => `<tr>
+            <td class="center">${escapeHtml(row.account)}</td>
+            <td class="right">${fmtAmount(row.transfer_in)}</td>
+            <td class="right">${fmtAmount(row.transfer_out)}</td>
+            <td class="right">${fmtAmount(row.net_invest)}</td>
+            <td class="right${row.realized_pnl < 0 ? ' negative' : ''}">${fmtAmount(row.realized_pnl)}</td>
+            <td class="right">${fmtAmount(row.market_value)}</td>
+            <td class="right${row.floating_pnl < 0 ? ' negative' : ''}">${fmtAmount(row.floating_pnl)}</td>
+        </tr>`);
 
+        if (accounts.length) {
+            rows.push(`<tr class="trade-total">
+                <td class="center">合计</td>
+                <td class="right">${fmtAmount(totals.transfer_in)}</td>
+                <td class="right">${fmtAmount(totals.transfer_out)}</td>
+                <td class="right">${fmtAmount(totals.net_invest)}</td>
+                <td class="right${totals.realized_pnl < 0 ? ' negative' : ''}">${fmtAmount(totals.realized_pnl)}</td>
+                <td class="right">${fmtAmount(totals.market_value)}</td>
+                <td class="right${totals.floating_pnl < 0 ? ' negative' : ''}">${fmtAmount(totals.floating_pnl)}</td>
+            </tr>`);
+        }
+
+        tbody.innerHTML = rows.join('');
         appendLog(`交易盈亏统计完成，共 ${accounts.length} 个账户`);
     } catch (err) {
         appendLog(`交易盈亏统计失败: ${err.message}`);
