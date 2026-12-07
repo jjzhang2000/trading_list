@@ -5,25 +5,25 @@
 const API_BASE = new URL('.', location.href).pathname;
 
 const STANDARD_COLUMNS = [
-    { key: 'code', label: '代码', align: 'center', width: '60px' },
-    { key: 'name', label: '股票', align: 'left', width: '90px' },
-    { key: 'supertrend', label: 'ST', align: 'center', width: '55px' },
-    { key: 'vegas', label: 'Vegas', align: 'center', width: '55px' },
-    { key: 'bollingerbands', label: 'BB', align: 'center', width: '55px' },
-    { key: 'occross', label: 'OCC', align: 'center', width: '55px' },
-    { key: 'volumeprofile', label: 'VP', align: 'center', width: '55px' },
-    { key: 'er', label: 'ER', align: 'center', width: '55px' },
-    { key: 'total', label: '总分', align: 'center', width: '55px' },
+    { key: 'code', label: '代码', align: 'center', width: '12%' },
+    { key: 'name', label: '股票', align: 'left', width: '18%' },
+    { key: 'supertrend', label: 'ST', align: 'center', width: '10%' },
+    { key: 'vegas', label: 'Vegas', align: 'center', width: '10%' },
+    { key: 'bollingerbands', label: 'BB', align: 'center', width: '10%' },
+    { key: 'occross', label: 'OCC', align: 'center', width: '10%' },
+    { key: 'volumeprofile', label: 'VP', align: 'center', width: '10%' },
+    { key: 'er', label: 'ER', align: 'center', width: '10%' },
+    { key: 'total', label: '总分', align: 'center', width: '10%' },
 ];
 
 const DAILY_COLUMNS = [
-    { key: 'code', label: '代码', align: 'center', width: '70px' },
-    { key: 'name', label: '名称', align: 'left', width: '90px' },
-    { key: 'close', label: '收盘', align: 'right', width: '70px' },
-    { key: 'bias', label: '乖离率', align: 'right', width: '70px' },
-    { key: 'streak', label: '连续牛势', align: 'center', width: '70px' },
-    { key: 'atr', label: 'ATR14', align: 'right', width: '70px' },
-    { key: 'stop', label: '建议止损位', align: 'right', width: '90px' },
+    { key: 'code', label: '代码', align: 'center', width: '12%' },
+    { key: 'name', label: '名称', align: 'left', width: '18%' },
+    { key: 'close', label: '收盘', align: 'right', width: '14%' },
+    { key: 'bias', label: '乖离率', align: 'right', width: '14%' },
+    { key: 'streak', label: '连续牛势', align: 'center', width: '14%' },
+    { key: 'atr', label: 'ATR14', align: 'right', width: '14%' },
+    { key: 'stop', label: '建议止损位', align: 'right', width: '14%' },
 ];
 
 const TABS = [
@@ -85,6 +85,19 @@ function escapeHtml(value) {
 
 function fmtInt(value) {
     return (value === null || value === undefined || value === '') ? '--' : String(value);
+}
+
+function truncateName(name) {
+    // 名称列约 6 个汉字宽：全角按 2、半角按 1，超过 12 个单位直接截断
+    let width = 0;
+    let result = '';
+    for (const ch of String(name || '')) {
+        const unit = ch.charCodeAt(0) <= 0xff ? 1 : 2;
+        if (width + unit > 12) break;
+        result += ch;
+        width += unit;
+    }
+    return result;
 }
 
 function fmtEr(value) {
@@ -208,7 +221,7 @@ function renderStandardTab(tabKey) {
         }
         return `<tr data-tab="${tabKey}" data-index="${index}" class="${classes.join(' ')}">
             <td class="center">${escapeHtml(item.code)}</td>
-            <td>${escapeHtml(item.name)}</td>
+            <td class="name">${escapeHtml(truncateName(item.name))}</td>
             <td class="center">${fmtInt(item.supertrend)}</td>
             <td class="center">${fmtInt(item.vegas)}</td>
             <td class="center">${fmtInt(item.bollingerbands)}</td>
@@ -261,7 +274,7 @@ function renderDaily() {
 
     tbody.innerHTML = candidates.map((row) => `<tr>
         <td class="center">${escapeHtml(row.code)}</td>
-        <td>${escapeHtml(row.name)}</td>
+        <td class="name">${escapeHtml(truncateName(row.name))}</td>
         <td class="right">${fmtNum(row.close)}</td>
         <td class="right">${fmtNum(row.bias * 100)}%</td>
         <td class="center">${fmtInt(row.streak)}</td>
@@ -817,8 +830,6 @@ async function refreshTradeStats() {
 
         tbody.innerHTML = accounts.length ? accounts.map((row) => `<tr>
             <td>${escapeHtml(row.account)}</td>
-            <td>${fmtAmount(row.transfer_in)}</td>
-            <td>${fmtAmount(row.transfer_out)}</td>
             <td>${fmtAmount(row.net_invest)}</td>
             <td class="${row.realized_pnl < 0 ? 'negative' : ''}">${fmtAmount(row.realized_pnl)}</td>
             <td>${fmtAmount(row.market_value)}</td>
@@ -847,7 +858,6 @@ function bind(selector, event, handler) {
 
 function setupButtons() {
     bind('#btn-migrate', 'click', () => unsupportedAction('迁移交易流水'));
-    bind('#btn-stats', 'click', refreshTradeStats);
     bind('#btn-screen', 'click', () => startJob('screen'));
     bind('#btn-query', 'click', onQuery);
     bind('#btn-cancel', 'click', cancelJob);
@@ -866,5 +876,6 @@ document.addEventListener('DOMContentLoaded', () => {
     initScoreChart();
     renderAllStandardTabs();
     renderDaily();
+    refreshTradeStats();
     loadStartupHoldings().then(restoreLastJobs);
 });
