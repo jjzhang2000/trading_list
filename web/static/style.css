@@ -269,26 +269,9 @@ input[type="checkbox"] {
     flex-direction: column;
 }
 
-.filter-options {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 30px;
-    padding: 0 4px 4px;
-    flex-shrink: 0;
-}
-
-.filter-options label {
-    display: inline-flex;
-    align-items: center;
-    cursor: default;
-    user-select: none;
-}
-
 .filter-actions {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     padding: 2px 0 4px;
     flex-shrink: 0;
 }

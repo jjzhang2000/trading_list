@@ -756,36 +756,27 @@ function handleJobFinished(job) {
     }
 }
 
-async function startJob(kind) {
+async function startJob(kind, { auto = false } = {}) {
     if (state.job.active) {
-        toast('已有长任务在运行，请等待完成或先取消', 'warning');
+        if (!auto) toast('已有长任务在运行，请等待完成或先取消', 'warning');
         return;
-    }
-
-    let body = {};
-    if (kind === 'screen') {
-        const filters = $all('input[data-filter]')
-            .filter((cb) => cb.checked)
-            .map((cb) => cb.dataset.filter);
-        if (!filters.length) {
-            toast('请至少选择一个筛选器', 'warning');
-            return;
-        }
-        body = { filters };
     }
 
     try {
         const job = await apiFetch(`api/jobs/${kind}`, {
             method: 'POST',
-            body: JSON.stringify(body),
+            body: JSON.stringify({}),
         });
         beginTracking(job.job_id);
     } catch (err) {
-        toast(err.message, 'error');
         const detail = err.data && err.data.detail;
         if (err.status === 409 && detail && detail.active_job_id) {
-            beginTracking(detail.active_job_id);
+            // 已有任务在跑：接管跟踪，不重复排队
+            if (!state.job.active) beginTracking(detail.active_job_id);
+            if (!auto) toast('已有长任务在运行，已切换为跟踪该任务', 'warning');
+            return;
         }
+        toast(err.message, 'error');
     }
 }
 
@@ -896,7 +887,6 @@ function bind(selector, event, handler) {
 
 function setupButtons() {
     bind('#btn-migrate', 'click', () => unsupportedAction('迁移交易流水'));
-    bind('#btn-screen', 'click', () => startJob('screen'));
     bind('#btn-query', 'click', onQuery);
     bind('#btn-cancel', 'click', cancelJob);
 
@@ -915,5 +905,8 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAllStandardTabs();
     renderDaily();
     refreshTradeStats();
-    loadStartupHoldings().then(restoreLastJobs);
+    loadStartupHoldings()
+        .then(restoreLastJobs)
+        // 页面加载/刷新后自动发起筛选；若已有任务在跑则静默接管
+        .then(() => startJob('screen', { auto: true }));
 });

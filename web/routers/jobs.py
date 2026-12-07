@@ -12,6 +12,7 @@ from services.tasks import (
 )
 from web.jobs import JobBusyError, job_manager
 from web.schemas import (
+    FILTER_NAMES,
     DailyStrategyJobRequest,
     DataUpdateJobRequest,
     ScreenJobRequest,
@@ -37,14 +38,12 @@ def _submit(job_type: str, target, params: dict) -> dict:
 
 @router.post('/screen')
 def start_screen_job(req: ScreenJobRequest):
-    """启动股票/ETF/持仓/历史完整筛选任务。"""
-    if not req.filters:
-        raise HTTPException(status_code=422, detail='至少选择一个筛选器')
-
+    """启动股票/ETF/持仓/历史完整筛选任务；未指定筛选器时默认全部启用。"""
+    filters = req.filters or list(FILTER_NAMES)
     return _submit(
         'screen',
-        lambda ctx: run_screening_task(req.filters, req.date, ctx),
-        req.model_dump(),
+        lambda ctx: run_screening_task(filters, req.date, ctx),
+        {'filters': filters, 'date': req.date},
     )
 
 
