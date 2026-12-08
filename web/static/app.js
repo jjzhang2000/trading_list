@@ -19,11 +19,11 @@ const STANDARD_COLUMNS = [
 const DAILY_COLUMNS = [
     { key: 'code', label: '代码', align: 'center', width: '12%' },
     { key: 'name', label: '名称', align: 'left', width: '18%' },
-    { key: 'close', label: '收盘', align: 'right', width: '14%' },
-    { key: 'bias', label: '乖离率', align: 'right', width: '14%' },
+    { key: 'close', label: '收盘', align: 'right', width: '13%' },
+    { key: 'bias', label: '乖离率', align: 'right', width: '13%' },
     { key: 'streak', label: '连续牛势', align: 'center', width: '14%' },
     { key: 'atr', label: 'ATR14', align: 'right', width: '14%' },
-    { key: 'stop', label: '建议止损位', align: 'right', width: '14%' },
+    { key: 'stop', label: '建议止损位', align: 'right', width: '16%' },
 ];
 
 const TABS = [
