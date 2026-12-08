@@ -376,7 +376,7 @@ function positionScoreWatermark() {
             silent: true,
             style: {
                 text,
-                fill: '#c8c8c8',
+                fill: '#555555',
                 font: `900 ${fontSize}px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif`,
             },
         }],
@@ -407,7 +407,7 @@ function renderEmptyChart(text) {
             text,
             left: 'center',
             top: 'middle',
-            textStyle: { color: '#666666', fontSize: 12, fontWeight: 'normal' },
+            textStyle: { color: '#8a8a8a', fontSize: 12, fontWeight: 'normal' },
         },
     });
 }
@@ -425,9 +425,9 @@ function showScoreHistory(item) {
 
     const loading = {
         text: '加载中...',
-        color: '#0078d7',
-        textColor: '#333333',
-        maskColor: 'rgba(255, 255, 255, 0.7)',
+        color: '#9cdcfe',
+        textColor: '#d4d4d4',
+        maskColor: 'rgba(30, 30, 30, 0.75)',
     };
     chart.showLoading(loading);
 
@@ -455,42 +455,43 @@ function showScoreHistory(item) {
                 grid: { left: 8, right: 16, top: 26, bottom: 8, containLabel: true },
                 tooltip: {
                     trigger: 'axis',
-                    backgroundColor: '#ffffff',
-                    borderColor: '#a0a0a0',
-                    textStyle: { color: '#000000', fontSize: 12 },
+                    backgroundColor: '#252526',
+                    borderColor: '#3c3c3c',
+                    textStyle: { color: '#d4d4d4', fontSize: 12 },
+                    axisPointer: { lineStyle: { color: '#555555' } },
                 },
                 xAxis: {
                     type: 'category',
                     data: points.map((p) => p.date.slice(5)),
                     axisLabel: {
-                        color: '#333333',
+                        color: '#a0a0a0',
                         fontSize: 10,
                         rotate: 30,
                         margin: 8,
                         hideOverlap: true,
                     },
-                    axisLine: { lineStyle: { color: '#a0a0a0' } },
-                    axisTick: { lineStyle: { color: '#a0a0a0' } },
+                    axisLine: { lineStyle: { color: '#3c3c3c' } },
+                    axisTick: { lineStyle: { color: '#3c3c3c' } },
                 },
                 yAxis: {
                     type: 'value',
-                    axisLabel: { color: '#333333', fontSize: 11 },
-                    axisLine: { show: true, lineStyle: { color: '#a0a0a0' } },
-                    axisTick: { show: true, lineStyle: { color: '#a0a0a0' } },
-                    splitLine: { lineStyle: { color: '#e4e4e4' } },
+                    axisLabel: { color: '#a0a0a0', fontSize: 11 },
+                    axisLine: { show: true, lineStyle: { color: '#3c3c3c' } },
+                    axisTick: { show: true, lineStyle: { color: '#3c3c3c' } },
+                    splitLine: { lineStyle: { color: '#2d2d2d' } },
                 },
                 series: [{
                     type: 'line',
                     data: points.map((p) => p.total),
                     showSymbol: true,
                     symbolSize: 3,
-                    lineStyle: { width: 1.5, color: '#2b7de9' },
-                    itemStyle: { color: '#2b7de9' },
+                    lineStyle: { width: 1.5, color: '#9cdcfe' },
+                    itemStyle: { color: '#9cdcfe' },
                     markLine: {
                         silent: true,
                         symbol: 'none',
                         label: { show: false },
-                        data: [{ yAxis: 0, lineStyle: { color: '#999999', type: 'dashed' } }],
+                        data: [{ yAxis: 0, lineStyle: { color: '#666666', type: 'dashed' } }],
                     },
                 }],
             });
