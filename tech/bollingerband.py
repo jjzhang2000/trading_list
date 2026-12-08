@@ -126,7 +126,9 @@ def get_bb_value(stock_code: str, date: str) -> Optional[int]:
 def filter_stocks_by_bandwidth(date: str, stock_codes: List[str], threshold: float,
                                period: int = 20, std_dev: float = 2.0) -> pd.DataFrame:
     """
-    筛选指定日期布林带开口率超过阈值且收盘价高于中轨的股票
+    筛选指定日期布林带开口率超过阈值的股票
+
+    注意：当前实现只按 bandwidth > threshold 过滤，不再额外要求 close > middle_band。
 
     Args:
         date: 日期（YYYY-MM-DD格式）
@@ -137,7 +139,7 @@ def filter_stocks_by_bandwidth(date: str, stock_codes: List[str], threshold: flo
 
     Returns:
         DataFrame，包含列：stock_code, close, middle_band, upper_band, lower_band, bandwidth
-        只包含 bandwidth > threshold 且 close > middle_band 的股票，按bandwidth降序排列
+        只包含 bandwidth > threshold 的股票，按bandwidth降序排列
     """
     results = []
 

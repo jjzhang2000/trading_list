@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """长任务路由：筛选、数据更新、每日策略。"""
 
-from typing import Optional
-
 from fastapi import APIRouter, HTTPException, Query
 
 from services.tasks import (

@@ -62,7 +62,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.dates import WeekdayLocator, MO, DateFormatter
 
 from data import init_db, extract_data, read_data, migrate_trades
-from data.read_data import get_latest_trading_dates, get_latest_trading_date
+from data.read_data import get_latest_trading_dates, resolve_trading_date
 from services import screening
 from utils.logger import get_logger
 from utils.window_state import load_window_state, save_window_state
@@ -963,7 +963,7 @@ class StockFilterGUI:
             messagebox.showwarning("警告", "请输入股票代码！", parent=self.root)
             return
 
-        date = get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
+        date = resolve_trading_date()
 
         name = self._get_stock_name(stock_code)
         if name is None:
@@ -1015,7 +1015,7 @@ class StockFilterGUI:
 
         def run():
             try:
-                date = get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
+                date = resolve_trading_date()
 
                 def progress(message):
                     self.root.after(0, self.log_result, message)

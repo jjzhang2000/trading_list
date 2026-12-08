@@ -38,6 +38,15 @@ SHEET_ACCOUNTS = [
     ('交易流水(40)', '40'),
 ]
 
+# 银行资金流水业务：不计入证券交易日期与盈亏统计
+_BANK_BUSINESS_SQL = "('银行转证券', '证券转银行', '银行转存', '银行转取')"
+# 会真实改变持仓股数的业务：证券买入/证券卖出/红股入账
+_POSITION_BUSINESS_SQL = (
+    "(business_name LIKE '证券买入%' "
+    "OR business_name LIKE '证券卖出%' "
+    "OR business_name = '红股入账')"
+)
+
 
 def create_trade_table(db_path: str = DB_PATH):
     """创建交易流水表（幂等）"""
@@ -314,12 +323,12 @@ def get_bank_cash_stats(db_path: str = DB_PATH) -> list:
     conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
-        cursor.execute('''
+        cursor.execute(f'''
             SELECT account,
                    SUM(CASE WHEN business_name IN ('银行转证券', '银行转存') THEN amount ELSE 0 END) AS transfer_in,
                    SUM(CASE WHEN business_name IN ('证券转银行', '银行转取') THEN -amount ELSE 0 END) AS transfer_out
             FROM trade_records
-            WHERE business_name IN ('银行转证券', '证券转银行', '银行转存', '银行转取')
+            WHERE business_name IN {_BANK_BUSINESS_SQL}
             GROUP BY account
             ORDER BY account
         ''')
@@ -357,11 +366,68 @@ def get_latest_trade_date(db_path: str = DB_PATH) -> Optional[str]:
     try:
         row = conn.execute(
             "SELECT MAX(trade_date) FROM trade_records "
-            "WHERE business_name NOT IN ('银行转证券', '证券转银行', '银行转存', '银行转取')"
+            f"WHERE business_name NOT IN {_BANK_BUSINESS_SQL}"
         ).fetchone()
         return row[0] if row and row[0] else None
     finally:
         conn.close()
+
+
+def _latest_close(conn, stock_code: str) -> Optional[float]:
+    """读取股票在 stock_daily 中的最新收盘价（前复权）；无数据返回 None。"""
+    row = conn.execute(
+        'SELECT close FROM stock_daily WHERE stock_code = ? ORDER BY date DESC LIMIT 1',
+        (stock_code,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return float(row[0])
+
+
+def _replay_positions(rows) -> Tuple[dict, dict]:
+    """按账户+股票重放交易流水，返回 (持仓表, 各账户已实现盈亏)。
+
+    采用移动平均成本法：
+        - 证券买入：增加股数并累计成本（发生金额为负，取反为正成本）
+        - 证券卖出：按平均成本结转已实现盈亏并减少持仓
+        - 红股入账：只增加股数，成本为 0
+        - 其余业务：视为资金流水，金额直接累加（不改变持仓股数）
+
+    Args:
+        rows: (account, stock_code, trade_date, business_name, trade_quantity, amount) 序列，
+              需按 account, stock_code, trade_date, id 升序排列
+
+    Returns:
+        ({account: {stock_code: [持仓数量, 持仓成本]}}, {account: 已实现盈亏})
+    """
+    positions = {}
+    pnl_by_account = {}
+
+    for account, stock_code, _trade_date, business_name, qty, amount in rows:
+        qty = qty or 0
+        amount = amount or 0.0
+        pos = positions.setdefault(account, {}).setdefault(stock_code, [0, 0.0])
+
+        if business_name == '红股入账':
+            pos[0] += qty
+        elif business_name.startswith('证券买入'):
+            pos[0] += qty
+            pos[1] += -amount
+        elif business_name.startswith('证券卖出'):
+            sell_qty = -qty
+            avg_cost = pos[1] / pos[0] if pos[0] > 0 else 0.0
+            realized = amount - avg_cost * sell_qty
+            pnl_by_account[account] = pnl_by_account.get(account, 0.0) + realized
+            pos[0] -= sell_qty
+            pos[1] -= avg_cost * sell_qty
+            if pos[0] <= 0:
+                pos[0] = 0
+                pos[1] = 0.0
+        else:
+            # 含「股份转出」「配股权证」等拆股/转股业务：金额为 0，暂未处理股数变化
+            pnl_by_account[account] = pnl_by_account.get(account, 0.0) + amount
+
+    return positions, pnl_by_account
 
 
 def get_trade_pnl_stats(db_path: str = DB_PATH) -> dict:
@@ -389,49 +455,17 @@ def get_trade_pnl_stats(db_path: str = DB_PATH) -> dict:
     conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
-        cursor.execute('''
+        cursor.execute(f'''
             SELECT account, stock_code, trade_date, business_name, trade_quantity, amount
             FROM trade_records
-            WHERE business_name NOT IN ('银行转证券', '证券转银行', '银行转存', '银行转取')
+            WHERE business_name NOT IN {_BANK_BUSINESS_SQL}
             ORDER BY account, stock_code, trade_date, id
         ''')
         rows = cursor.fetchall()
     finally:
         conn.close()
 
-    pnl_by_account = {}
-    positions = {}  # {account: {stock_code: [持仓数量, 持仓成本]}}
-
-    for account, stock_code, _trade_date, business_name, qty, amount in rows:
-        qty = qty or 0
-        amount = amount or 0.0
-        pos = positions.setdefault(account, {}).setdefault(stock_code, [0, 0.0])
-
-        if business_name == '红股入账':
-            # 送股：增加股数，成本为0
-            pos[0] += qty
-        elif business_name.startswith('证券买入'):
-            # 买入：增加持仓，累计成本（发生金额为负，取反为正成本）
-            pos[0] += qty
-            pos[1] += -amount
-        elif business_name.startswith('证券卖出'):
-            # 卖出：按平均成本计算已实现盈亏
-            sell_qty = -qty
-            sell_income = amount
-            avg_cost = pos[1] / pos[0] if pos[0] > 0 else 0.0
-            realized = sell_income - avg_cost * sell_qty
-            pnl_by_account[account] = pnl_by_account.get(account, 0.0) + realized
-            pos[0] -= sell_qty
-            pos[1] -= avg_cost * sell_qty
-            if pos[0] <= 0:
-                pos[0] = 0
-                pos[1] = 0.0
-        else:
-            # 资金类业务：股息、红利、利息及相关税费，直接累加发生金额
-            # 注意：此处也包含「股份转出」「配股权证」等拆股/转股类业务，
-            # 它们 amount 为 0 且暂未处理股数变化（见函数 docstring 的 TODO）。
-            pnl_by_account[account] = pnl_by_account.get(account, 0.0) + amount
-
+    _positions, pnl_by_account = _replay_positions(rows)
     return pnl_by_account
 
 
@@ -457,38 +491,16 @@ def get_holding_valuation_stats(db_path: str = DB_PATH) -> dict:
     conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
-        cursor.execute('''
+        cursor.execute(f'''
             SELECT account, stock_code, trade_date, business_name, trade_quantity, amount
             FROM trade_records
             WHERE stock_code IS NOT NULL
-              AND business_name NOT IN ('银行转证券', '证券转银行', '银行转存', '银行转取')
+              AND business_name NOT IN {_BANK_BUSINESS_SQL}
             ORDER BY account, stock_code, trade_date, id
         ''')
         rows = cursor.fetchall()
 
-        positions = {}  # {account: {stock_code: [持仓数量, 持仓成本]}}
-        for account, stock_code, _trade_date, business_name, qty, amount in rows:
-            qty = qty or 0
-            amount = amount or 0.0
-            pos = positions.setdefault(account, {}).setdefault(stock_code, [0, 0.0])
-
-            if business_name == '红股入账':
-                # 送股：增加股数，成本为0
-                pos[0] += qty
-            elif business_name.startswith('证券买入'):
-                # 买入：增加持仓，累计成本（发生金额为负，取反为正成本）
-                pos[0] += qty
-                pos[1] += -amount
-            elif business_name.startswith('证券卖出'):
-                # 卖出：按平均成本减少持仓与成本
-                sell_qty = -qty
-                avg_cost = pos[1] / pos[0] if pos[0] > 0 else 0.0
-                pos[0] -= sell_qty
-                pos[1] -= avg_cost * sell_qty
-                if pos[0] <= 0:
-                    pos[0] = 0
-                    pos[1] = 0.0
-            # 其余业务（股息、红利、利息、配股权证、股份转出等）不改变持仓股数
+        positions, _pnl = _replay_positions(rows)
 
         result = {}
         for account, pos_map in positions.items():
@@ -498,13 +510,9 @@ def get_holding_valuation_stats(db_path: str = DB_PATH) -> dict:
                 if qty <= 0:
                     continue
                 cost += _cost
-                cursor.execute(
-                    'SELECT close FROM stock_daily WHERE stock_code = ? ORDER BY date DESC LIMIT 1',
-                    (stock_code,)
-                )
-                row = cursor.fetchone()
-                if row is not None and row[0] is not None:
-                    market_value += qty * float(row[0])
+                close = _latest_close(conn, stock_code)
+                if close is not None:
+                    market_value += qty * close
 
             result[account] = {
                 'market_value': round(market_value, 2),
@@ -515,6 +523,28 @@ def get_holding_valuation_stats(db_path: str = DB_PATH) -> dict:
         conn.close()
 
     return result
+
+
+def _position_codes(db_path: str, closed: bool) -> List[str]:
+    """按净持仓数量筛选股票代码：closed=False 取持仓(>0)，True 取已平仓(=0)。
+
+    只统计会真实改变持仓股数的业务（证券买入/证券卖出/红股入账）。
+    """
+    having = '= 0' if closed else '> 0'
+    conn = connect_db(db_path)
+    try:
+        rows = conn.execute(f'''
+            SELECT stock_code
+            FROM trade_records
+            WHERE stock_code IS NOT NULL
+              AND {_POSITION_BUSINESS_SQL}
+            GROUP BY stock_code
+            HAVING SUM(trade_quantity) {having}
+            ORDER BY stock_code
+        ''').fetchall()
+        return [row[0] for row in rows]
+    finally:
+        conn.close()
 
 
 def get_holding_position_codes(db_path: str = DB_PATH) -> List[str]:
@@ -531,23 +561,7 @@ def get_holding_position_codes(db_path: str = DB_PATH) -> List[str]:
     Returns:
         持仓股票代码列表（按代码升序）
     """
-    conn = connect_db(db_path)
-    cursor = conn.cursor()
-    try:
-        cursor.execute('''
-            SELECT stock_code
-            FROM trade_records
-            WHERE stock_code IS NOT NULL
-              AND (business_name LIKE '证券买入%'
-                   OR business_name LIKE '证券卖出%'
-                   OR business_name = '红股入账')
-            GROUP BY stock_code
-            HAVING SUM(trade_quantity) > 0
-            ORDER BY stock_code
-        ''')
-        return [row[0] for row in cursor.fetchall()]
-    finally:
-        conn.close()
+    return _position_codes(db_path, closed=False)
 
 
 def get_closed_position_codes(db_path: str = DB_PATH) -> List[str]:
@@ -555,7 +569,7 @@ def get_closed_position_codes(db_path: str = DB_PATH) -> List[str]:
     获取所有已平仓股票代码（净持仓为0的股票）
 
     统计 trade_records 中各股票代码的成交数量之和，净数量为0表示已全部卖出（平仓）。
-    只统计会真实改变持仓股数的业务（证券买入/证券卖出/红股入账），
+    只统计真实改变持仓股数的业务（证券买入/证券卖出/红股入账），
     排除「配股权证」「股份转出」等未处理的拆股/转股类业务以及资金类业务。
 
     Args:
@@ -564,23 +578,7 @@ def get_closed_position_codes(db_path: str = DB_PATH) -> List[str]:
     Returns:
         已平仓股票代码列表（按代码升序）
     """
-    conn = connect_db(db_path)
-    cursor = conn.cursor()
-    try:
-        cursor.execute('''
-            SELECT stock_code
-            FROM trade_records
-            WHERE stock_code IS NOT NULL
-              AND (business_name LIKE '证券买入%'
-                   OR business_name LIKE '证券卖出%'
-                   OR business_name = '红股入账')
-            GROUP BY stock_code
-            HAVING SUM(trade_quantity) = 0
-            ORDER BY stock_code
-        ''')
-        return [row[0] for row in cursor.fetchall()]
-    finally:
-        conn.close()
+    return _position_codes(db_path, closed=True)
 
 
 def get_current_holding_entry(stock_code: str,
@@ -601,13 +599,11 @@ def get_current_holding_entry(stock_code: str,
     conn = connect_db(db_path)
     cursor = conn.cursor()
     try:
-        cursor.execute('''
+        cursor.execute(f'''
             SELECT trade_date, business_name, trade_price, trade_quantity
             FROM trade_records
             WHERE stock_code = ?
-              AND (business_name LIKE '证券买入%'
-                   OR business_name LIKE '证券卖出%'
-                   OR business_name = '红股入账')
+              AND {_POSITION_BUSINESS_SQL}
             ORDER BY trade_date, id
         ''', (stock_code,))
         rows = cursor.fetchall()
@@ -694,27 +690,20 @@ def sell_holding(stock_code: str, trade_date: str, db_path: str = DB_PATH) -> Tu
     try:
         cursor = conn.cursor()
         # 各账户净持仓数量（只统计改变持仓股数的业务）
-        cursor.execute('''
+        cursor.execute(f'''
             SELECT account, SUM(trade_quantity)
             FROM trade_records
             WHERE stock_code = ?
-              AND (business_name LIKE '证券买入%'
-                   OR business_name LIKE '证券卖出%'
-                   OR business_name = '红股入账')
+              AND {_POSITION_BUSINESS_SQL}
             GROUP BY account
             HAVING SUM(trade_quantity) > 0
         ''', (stock_code,))
         quantities = [(account, int(qty)) for account, qty in cursor.fetchall()]
 
         # 数据库最新收盘价
-        cursor.execute(
-            'SELECT close FROM stock_daily WHERE stock_code = ? ORDER BY date DESC LIMIT 1',
-            (stock_code,)
-        )
-        row = cursor.fetchone()
-        if not quantities or row is None or row[0] is None:
+        close_price = _latest_close(conn, stock_code)
+        if not quantities or close_price is None:
             return 0, 0.0
-        close_price = float(row[0])
     finally:
         conn.close()
 
@@ -787,15 +776,9 @@ def buy_holding(stock_code: str, trade_date: str, account: str = '40',
     """
     conn = connect_db(db_path)
     try:
-        cursor = conn.cursor()
-        cursor.execute(
-            'SELECT close FROM stock_daily WHERE stock_code = ? ORDER BY date DESC LIMIT 1',
-            (stock_code,)
-        )
-        row = cursor.fetchone()
-        if row is None or row[0] is None:
+        close_price = _latest_close(conn, stock_code)
+        if close_price is None:
             return 0, 0.0
-        close_price = float(row[0])
     finally:
         conn.close()
 

@@ -44,8 +44,8 @@ from datetime import datetime
 from typing import List, Optional
 
 from utils.logger import get_logger, get_log_dir
-from data.read_data import get_all_stock_codes, get_stock_name, get_latest_trading_date
-from data import migrate_trades
+from data.read_data import get_all_stock_codes, get_stock_name, resolve_trading_date
+from services import screening
 from tech import supertrend, vegas, bollingerband, occross, vp_slope, trend_score
 
 logger = get_logger(__name__)
@@ -105,13 +105,6 @@ def filter_by_vp_slope(date: str, stock_codes: List[str]) -> List[str]:
     result = df['stock_code'].tolist() if not df.empty else []
     logger.info(f"      VP Slope筛选 - 输出: {len(result)} 只股票 (斜率>0)")
     return result
-
-
-def get_holding_codes() -> List[str]:
-    """从数据库交易流水读取持仓股票代码（净持仓数量>0）"""
-    codes = migrate_trades.get_holding_position_codes()
-    logger.info(f"读取到 {len(codes)} 只持仓股票")
-    return codes
 
 
 def merge_holdings(holding_codes: List[str], filtered_codes: List[str]) -> List[str]:
@@ -196,40 +189,16 @@ def run_filter(date: str, bandwidth_threshold: float = 10.0, proxy: Optional[str
         return []
     
     # 加入持仓股票
-    holding_codes = get_holding_codes()
+    holding_codes = screening.get_holding_codes()
     codes_before_merge = set(codes)
     codes = merge_holdings(holding_codes, codes)
 
-    # 补算新增持仓股票的指标
+    # 补算新增持仓股票的指标（cache-first，与 Web/GUI 走同一实现）
     new_holdings = [c for c in codes if c not in codes_before_merge]
     if new_holdings:
-        from data.read_data import save_indicator
         logger.info(f"补算 {len(new_holdings)} 只持仓股票指标...")
-        for hcode in new_holdings:
-            supertrend._get_st_signal(hcode, date)
-            vegas_df = vegas.get_stock_vegas(hcode, date, days=50)
-            if vegas_df is not None and not vegas_df.empty:
-                lr = vegas_df.iloc[-1]
-                vp = (lr['close'] - lr['ema144']) / lr['ema144'] * 100
-                save_indicator(hcode, date, 'vegas', round(vp))
-            bb_df = bollingerband.get_stock_bollinger_band(hcode, date, days=50)
-            if bb_df is not None and not bb_df.empty:
-                bw = bb_df.iloc[-1]['bandwidth']
-                if hasattr(bw, '__float__') and bw == bw:
-                    save_indicator(hcode, date, 'bollingerbands', round(bw))
-            occ_df = occross.get_stock_occ(hcode, date, days=50)
-            if occ_df is not None and not occ_df.empty:
-                lr = occ_df.iloc[-1]
-                if lr['occ_open'] > 0:
-                    op = (lr['occ_close'] - lr['occ_open']) / lr['occ_open'] * 1000
-                    save_indicator(hcode, date, 'openclosecross', round(op))
-            vp_df = vp_slope.get_stock_slope(hcode, date, days=150)
-            if vp_df is not None and not vp_df.empty:
-                lr = vp_df.iloc[-1]
-                if lr['close'] > 0:
-                    vpp = lr['slope_short'] / lr['close'] * 1000
-                    save_indicator(hcode, date, 'volumeprofile', round(vpp))
-    
+        screening.compute_indicators(new_holdings, date)
+
     logger.info("=" * 70)
     logger.info("计算趋势强度评分...")
     logger.info("=" * 70)
@@ -265,7 +234,7 @@ def main():
         date = args.date
     else:
         # 默认使用数据库中最新的交易日作为筛选日期，避免「今天」晚于最新数据时窗口漂移
-        date = get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
+        date = resolve_trading_date()
     
     result = run_filter(
         date, 

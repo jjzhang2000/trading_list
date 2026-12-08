@@ -9,7 +9,7 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from data import read_data
-from data.read_data import get_latest_trading_date
+from data.read_data import resolve_trading_date
 from services import screening
 from utils.errors import StockNotFound
 
@@ -45,7 +45,7 @@ def query_stock(stock_code: str, date: Optional[str] = None) -> dict:
     if not name:
         raise StockNotFound(f'未找到股票 {code}')
 
-    query_date = date or get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
+    query_date = resolve_trading_date(date)
     item = screening.build_query_item(code, query_date, name)
     item['date'] = query_date
     return item

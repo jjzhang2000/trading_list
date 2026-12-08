@@ -3,13 +3,12 @@
 
 import os
 import sys
-from datetime import datetime
 from typing import List, Optional, Protocol
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from data import read_data
-from data.read_data import get_latest_trading_date
+from data.read_data import resolve_trading_date
 from services import daily, data, screening
 
 
@@ -33,7 +32,7 @@ def run_screening_task(active_filters: List[str], date: Optional[str] = None,
     if not stock_list:
         raise ValueError('数据库中没有股票数据，请先提取股票数据')
 
-    screening_date = date or get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
+    screening_date = resolve_trading_date(date)
 
     if ctx:
         ctx.log(f"开始筛选，启用筛选器: {', '.join(active_filters)}")

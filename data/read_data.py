@@ -3,10 +3,15 @@
 """
 数据库读取模块
 提供读取股票数据的函数
+
+口径说明：
+    stock_daily 中的 open/high/low/close 均为前复权价格（写入时已按后复权因子折算），
+    读取时不再做任何复权处理，直接返回库内价格。
 """
 
 import os
 import sys
+from datetime import datetime
 
 import pandas as pd
 from typing import Optional, List
@@ -14,6 +19,22 @@ from typing import Optional, List
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from data.db import connect_db
+
+# stock_indicators 表的 5 个指标列，供多日期/最新指标查询共用
+INDICATOR_COLUMNS = ['supertrend', 'vegas', 'bollingerbands', 'openclosecross', 'volumeprofile']
+
+
+def _normalize_price_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """统一价格 DataFrame 的列类型：date 转 datetime，价格转 float，volume 转 int。"""
+    if df.empty:
+        return df
+    df['date'] = pd.to_datetime(df['date'])
+    df['open'] = df['open'].astype(float)
+    df['high'] = df['high'].astype(float)
+    df['low'] = df['low'].astype(float)
+    df['close'] = df['close'].astype(float)
+    df['volume'] = df['volume'].astype(int)
+    return df
 
 
 def get_stock_price_in_range(stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
@@ -43,16 +64,7 @@ def get_stock_price_in_range(stock_code: str, start_date: str, end_date: str) ->
         """
         
         df = pd.read_sql_query(query, conn, params=(stock_code, start_date, end_date))
-        
-        if not df.empty:
-            df['date'] = pd.to_datetime(df['date'])
-            df['open'] = df['open'].astype(float)
-            df['high'] = df['high'].astype(float)
-            df['low'] = df['low'].astype(float)
-            df['close'] = df['close'].astype(float)
-            df['volume'] = df['volume'].astype(int)
-        
-        return df
+        return _normalize_price_frame(df)
     finally:
         conn.close()
 
@@ -85,17 +97,9 @@ def get_stock_price_before_date(stock_code: str, end_date: str, limit: int) -> p
         """
         
         df = pd.read_sql_query(query, conn, params=(stock_code, end_date, limit))
-        
         if not df.empty:
             df = df.iloc[::-1].reset_index(drop=True)
-            df['date'] = pd.to_datetime(df['date'])
-            df['open'] = df['open'].astype(float)
-            df['high'] = df['high'].astype(float)
-            df['low'] = df['low'].astype(float)
-            df['close'] = df['close'].astype(float)
-            df['volume'] = df['volume'].astype(int)
-        
-        return df
+        return _normalize_price_frame(df)
     finally:
         conn.close()
 
@@ -188,16 +192,16 @@ def get_indicators_range(stock_code: str, dates: List[str]) -> dict:
         return {}
 
     placeholders = ','.join('?' for _ in dates)
+    columns = ', '.join(INDICATOR_COLUMNS)
     conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT date, supertrend, vegas, bollingerbands, openclosecross, volumeprofile "
+            f"SELECT date, {columns} "
             f"FROM stock_indicators WHERE stock_code = ? AND date IN ({placeholders})",
             (stock_code, *dates)
         )
-        cols = ['supertrend', 'vegas', 'bollingerbands', 'openclosecross', 'volumeprofile']
-        return {row[0]: dict(zip(cols, row[1:])) for row in cursor.fetchall()}
+        return {row[0]: dict(zip(INDICATOR_COLUMNS, row[1:])) for row in cursor.fetchall()}
     finally:
         conn.close()
 
@@ -212,11 +216,12 @@ def get_latest_indicators(stock_code: str) -> Optional[dict]:
     Returns:
         字典，包含 date 及 5 个指标值（缺失为 None）；无记录返回 None
     """
+    columns = ', '.join(INDICATOR_COLUMNS)
     conn = connect_db()
     try:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT date, supertrend, vegas, bollingerbands, openclosecross, volumeprofile "
+            f"SELECT date, {columns} "
             "FROM stock_indicators WHERE stock_code = ? "
             "ORDER BY date DESC LIMIT 1",
             (stock_code,)
@@ -224,8 +229,7 @@ def get_latest_indicators(stock_code: str) -> Optional[dict]:
         result = cursor.fetchone()
         if not result:
             return None
-        cols = ['date', 'supertrend', 'vegas', 'bollingerbands', 'openclosecross', 'volumeprofile']
-        return dict(zip(cols, result))
+        return dict(zip(['date'] + INDICATOR_COLUMNS, result))
     finally:
         conn.close()
 
@@ -269,6 +273,11 @@ def get_latest_trading_date() -> Optional[str]:
         return result[0] if result else None
     finally:
         conn.close()
+
+
+def resolve_trading_date(date: Optional[str] = None) -> str:
+    """返回指定日期；未指定时取数据库最新交易日，仍无数据时回退到今天。"""
+    return date or get_latest_trading_date() or datetime.now().strftime('%Y-%m-%d')
 
 
 def save_indicator(stock_code: str, date: str, column: str, value: int):

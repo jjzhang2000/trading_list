@@ -271,7 +271,7 @@ def main():
             print(f"{row['code']:<8}{row['name']:<12}{row['close']:>9.2f}{row['bias'] * 100:>8.2f}%"
                   f"{row['streak']:>9}{row['atr']:>9.2f}{row['stop']:>12.2f}")
     print('-' * 96)
-    print(f"注：出场规则为 ATR(14)×3 移动止损；建议止损位 = 今日最高 − 3×ATR14（入场日初始止损）。")
+    print("注：出场规则为 ATR(14)×3 移动止损；建议止损位 = 今日最高 − 3×ATR14（入场日初始止损）。")
     print('=' * 96)
 
 
