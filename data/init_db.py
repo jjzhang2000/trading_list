@@ -47,6 +47,7 @@ def init_database():
     cursor.execute('DROP TABLE IF EXISTS stock_daily')
     cursor.execute('DROP TABLE IF EXISTS stock_info')
     cursor.execute('DROP TABLE IF EXISTS stock_indicators')
+    cursor.execute('DROP TABLE IF EXISTS stock_atr')
     
     # 创建股票日线数据表（前复权价格）
     cursor.execute('''
@@ -85,6 +86,16 @@ def init_database():
             openclosecross INTEGER,
             volumeprofile INTEGER,
             UNIQUE(stock_code, date)
+        )
+    ''')
+    
+    # 创建 ATR14 缓存表（全历史口径，供止损/回测/每日策略统一取值）
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS stock_atr (
+            stock_code TEXT NOT NULL,
+            date TEXT NOT NULL,
+            atr REAL NOT NULL,
+            PRIMARY KEY (stock_code, date)
         )
     ''')
     

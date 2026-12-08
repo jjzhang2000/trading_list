@@ -295,6 +295,15 @@ def create_database(db_path: str):
         )
     ''')
     
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS stock_atr (
+            stock_code TEXT NOT NULL,
+            date TEXT NOT NULL,
+            atr REAL NOT NULL,
+            PRIMARY KEY (stock_code, date)
+        )
+    ''')
+    
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_stock_daily_code_date ON stock_daily(stock_code, date)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_stock_daily_date ON stock_daily(date)')
     
@@ -379,6 +388,26 @@ def update_stock_info(conn, stock_code, df, stock_name=''):
         VALUES (?, ?, ?, ?, ?)
     """, (stock_code, stock_name, total_records, start_date, new_end_date))
     conn.commit()
+
+
+def _refresh_atr_cache(stock_code: str, df: pd.DataFrame, info: Optional[Dict]):
+    """
+    数据写入后维护 ATR14 缓存。
+
+    复权因子变动导致全量覆盖历史（新数据起始日 <= 原有最新日）时重建，
+    否则按新增交易日递推增量维护；失败仅告警，不影响数据更新主流程。
+    """
+    from tech import atr as atr_cache
+    try:
+        old_end = info.get('end_date') if info else None
+        full_refresh = (not old_end or
+                        pd.Timestamp(df['date'].min()) <= pd.Timestamp(old_end))
+        if full_refresh:
+            atr_cache.rebuild_stock_atr(stock_code)
+        else:
+            atr_cache.update_stock_atr(stock_code)
+    except Exception as e:
+        logger.warning(f"股票 {stock_code} ATR 缓存更新失败: {e}")
 
 
 def update_all_stock_data(stock_list: List[tuple], start_date: str, end_date: str,
@@ -472,6 +501,7 @@ def update_all_stock_data(stock_list: List[tuple], start_date: str, end_date: st
                     insert_data(DB_PATH, code, df)
                     update_stock_info(conn, code, df, name)
                     success_count += 1
+                    _refresh_atr_cache(code, df, info_map.get(code))
                 except Exception as e:
                     logger.warning(f"股票 {code} 写入数据库失败: {e}")
                     fail_count += 1

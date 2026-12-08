@@ -4,20 +4,20 @@ ATR(14)×3 移动止损计算
 
 供「持仓 tab 止损加粗」与「K线图 ATRx3止损线」共用，保证两处口径完全一致。
 
-口径（与 backtest_atr_mult.run_atr / daily_strategy 一致）：
-    止损线 = 持仓区间最高价 - mult × ATR(atr_period)
+口径（与回测 / TradingView ta.atr(14) 一致）：
+    止损线 = 持仓区间最高价 - mult × ATR(14，当日值)
     - 最高价只上移不下移
     - 止损线只上移不下移（取历史最大值）
-    - ATR 使用 pandas_ta.atr（RMA 平滑）
+    - ATR 由 tech.atr 全历史计算并持久化，cache-first
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 import pandas as pd
-import pandas_ta as ta
 
 from data import read_data, migrate_trades
+from tech.atr import get_atr_series
 
 ATR_PERIOD = 14
 ATR_MULT = 3.0
@@ -25,7 +25,6 @@ ATR_MULT = 3.0
 
 def compute_atr_stop_series(stock_code: str, entry_date: str,
                             entry_price: Optional[float] = None,
-                            atr_period: int = ATR_PERIOD,
                             mult: float = ATR_MULT) -> Optional[dict]:
     """
     计算持仓区间内每个交易日的 ATR 移动止损线。
@@ -34,7 +33,6 @@ def compute_atr_stop_series(stock_code: str, entry_date: str,
         stock_code: 股票代码
         entry_date: 入场（当前持仓区间首笔买入）日期 YYYY-MM-DD
         entry_price: 入场买入价，用于兜底抬高区间最高价
-        atr_period: ATR 周期，默认 14
         mult: ATR 乘数，默认 3
 
     Returns:
@@ -52,14 +50,13 @@ def compute_atr_stop_series(stock_code: str, entry_date: str,
     latest_date = latest_dates[0]
 
     try:
-        start_date = (datetime.strptime(entry_date, '%Y-%m-%d')
-                      - timedelta(days=60)).strftime('%Y-%m-%d')
+        datetime.strptime(entry_date, '%Y-%m-%d')
     except (TypeError, ValueError):
         return None
 
-    # 多取入场前 60 天用于 ATR 预热
-    df = read_data.get_stock_price_in_range(stock_code, start_date, latest_date)
-    if df is None or df.empty or len(df) < atr_period:
+    # 价格只取持仓区间（入场日 ~ 最新日）；ATR 由全历史口径缓存提供
+    df = read_data.get_stock_price_in_range(stock_code, entry_date, latest_date)
+    if df is None or df.empty:
         return None
 
     mask = df['date'] >= pd.Timestamp(entry_date)
@@ -67,10 +64,10 @@ def compute_atr_stop_series(stock_code: str, entry_date: str,
         return None
     entry_idx = df.index[mask][0]
 
-    atr = ta.atr(df['high'], df['low'], df['close'], length=atr_period)
-    if atr is None or atr.empty:
+    atr_series = get_atr_series(stock_code, entry_date, latest_date)
+    atr_map = {} if atr_series is None or atr_series.empty else atr_series.to_dict()
+    if not atr_map:
         return None
-    atr_values = atr.to_list()
 
     dates = []
     stops = []
@@ -80,9 +77,10 @@ def compute_atr_stop_series(stock_code: str, entry_date: str,
     for i in range(entry_idx, len(df)):
         high = float(df['high'].iloc[i])
         highest = high if highest is None else max(highest, high)
-        dates.append(df['date'].iloc[i].strftime('%Y-%m-%d'))
+        date_str = df['date'].iloc[i].strftime('%Y-%m-%d')
+        dates.append(date_str)
 
-        a = atr_values[i]
+        a = atr_map.get(date_str)
         if a is None or pd.isna(a):
             stops.append(None)
             continue
@@ -117,7 +115,6 @@ def compute_atr_stop_series(stock_code: str, entry_date: str,
 
 def is_below_atr_stop(stock_code: str, entry_date: str,
                       entry_price: Optional[float] = None,
-                      atr_period: int = ATR_PERIOD,
                       mult: float = ATR_MULT) -> bool:
     """
     判断最新交易日收盘价是否跌破 ATR 移动止损线。
@@ -126,8 +123,7 @@ def is_below_atr_stop(stock_code: str, entry_date: str,
         True=已跌破；False=未跌破或数据不足无法计算
     """
     try:
-        info = compute_atr_stop_series(stock_code, entry_date, entry_price,
-                                       atr_period, mult)
+        info = compute_atr_stop_series(stock_code, entry_date, entry_price, mult)
     except Exception:
         return False
     return bool(info and info['broken'])

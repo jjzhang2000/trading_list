@@ -28,6 +28,7 @@ from analyze_trades import DB_PATH, load_name_map
 from backtest_five_indicator import compute_signals
 from backtest_regime import load_benchmark
 from data.db import connect_db
+from tech.atr import get_atr
 from utils.errors import TaskCancelled
 
 BENCH_CODE = '000300'
@@ -108,8 +109,11 @@ def scan_candidates(target, frames, name_map, total=0,
         if bias > BIAS_MAX:
             continue
 
+        # ATR 统一走 stock_atr 缓存（全历史口径，与持仓止损一致）
+        atr = get_atr(code, target)
+        if atr is None:
+            continue
         high = float(info['highs'][pos])
-        atr = float(info['atr'][pos])
         stop = high - ATR_MULT * atr
 
         rows.append({

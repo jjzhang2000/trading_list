@@ -39,6 +39,7 @@ from tech.vegas import calculate_vegas
 from tech.bollingerband import calculate_bollinger_band
 from tech.occross import calculate_occ
 from tech.vp_slope import calculate_slope
+from tech.atr import compute_atr_series
 
 BB_THRESHOLD = 10.0
 STREAKS = [5, 10, 15, 20]
@@ -104,7 +105,7 @@ def compute_signals(g: pd.DataFrame):
         streak[i] = run
 
     ma20 = pd.Series(closes).rolling(20).mean().to_numpy()
-    atr = ta.atr(g['high'], g['low'], g['close'], length=ATR_PERIOD).to_numpy(dtype=float)
+    atr = compute_atr_series(g).to_numpy(dtype=float)
     ama = ta.kama(g['close'], length=AMA_LENGTH, fast=AMA_FAST, slow=AMA_SLOW).to_numpy(dtype=float)
     warmup = 575 if n >= 576 else 143
 
