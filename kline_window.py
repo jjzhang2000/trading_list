@@ -150,8 +150,16 @@ def get_kline_html() -> str:
         let atrStopSeries = null;
         let currentAtrStopData = null;
         let currentVpSlopeData = null;
-        let uiState = { vegas: false, bollinger: false, ama: false, visibleFrom: null, visibleTo: null };
+        const DEFAULT_VISIBLE_BARS = 120;
+        const RANGE_SAVE_SUPPRESS_MS = 600;
+        let uiState = { vegas: false, bollinger: false, ama: false, visibleFrom: null, visibleBars: null };
         let rangeSaveTimer = null;
+        let rangeSaveSuppressTimer = null;
+        let rangeSaveSuppressed = false;
+        let stockSwitchInProgress = false;
+        let rangeUserGesture = false;
+        let showStockToken = 0;
+        let currentBarCount = 0;
         
         function initChart() {
             const container = document.getElementById('chart-container');
@@ -221,10 +229,37 @@ def get_kline_html() -> str:
                 }
             });
             
-            // 监听可视日期范围变化，用于持久化保存
+            // 只有用户手势（拖动/滚轮/触摸）触发的区间变化才保存；resize、切股和程序化套用不写回
             chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+                if (stockSwitchInProgress || rangeSaveSuppressed || !rangeUserGesture) return;
                 scheduleRangeSave();
             });
+
+            let pointerStart = null;
+            container.addEventListener('pointerdown', (event) => {
+                pointerStart = { x: event.clientX, y: event.clientY };
+            }, true);
+            container.addEventListener('pointermove', (event) => {
+                if (!pointerStart) return;
+                if (Math.abs(event.clientX - pointerStart.x) <= 2 &&
+                    Math.abs(event.clientY - pointerStart.y) <= 2) return;
+                pointerStart = null;
+                rangeUserGesture = true;
+            }, true);
+            container.addEventListener('pointerup', () => {
+                pointerStart = null;
+                if (!rangeSaveTimer) rangeUserGesture = false;
+            }, true);
+            container.addEventListener('pointercancel', () => {
+                pointerStart = null;
+                if (!rangeSaveTimer) rangeUserGesture = false;
+            }, true);
+            container.addEventListener('wheel', () => { rangeUserGesture = true; }, { capture: true, passive: true });
+            container.addEventListener('touchstart', () => { rangeUserGesture = true; }, { capture: true, passive: true });
+            container.addEventListener('touchmove', () => { rangeUserGesture = true; }, { capture: true, passive: true });
+            container.addEventListener('touchend', () => {
+                if (!rangeSaveTimer) rangeUserGesture = false;
+            }, true);
         }
         
         function updateInfoBar(data) {
@@ -551,6 +586,8 @@ def get_kline_html() -> str:
             el.innerHTML = parts.join(' / ');
         }
         
+        // 日期范围只存 visibleFrom（窗口左边界第一根的日期）和 visibleBars（窗口根数，含右侧空白）
+        // 恢复时换算成 logical range 一次设定；旧状态没有 visibleBars 时回退为最多 120 根；桌面端存 window_state.json
         function saveUiState() {
             if (window.pywebview && window.pywebview.api && window.pywebview.api.save_ui_state) {
                 window.pywebview.api.save_ui_state({
@@ -558,30 +595,77 @@ def get_kline_html() -> str:
                     bollinger: document.getElementById('bollinger-checkbox').checked,
                     ama: document.getElementById('ama-checkbox').checked,
                     visibleFrom: uiState.visibleFrom || null,
-                    visibleTo: uiState.visibleTo || null,
+                    visibleBars: uiState.visibleBars || null,
                 });
             }
         }
         
         function saveVisibleRange() {
-            if (!chart) return;
-            const range = chart.timeScale().getVisibleRange();
-            if (!range || range.from === undefined || range.to === undefined) return;
-            const from = timeToKey(range.from);
-            const to = timeToKey(range.to);
-            if (from && to && (uiState.visibleFrom !== from || uiState.visibleTo !== to)) {
+            if (!chart || stockSwitchInProgress || rangeSaveSuppressed) return;
+            rangeUserGesture = false;
+            const logical = chart.timeScale().getVisibleLogicalRange();
+            const data = candleSeries && candleSeries.data ? candleSeries.data() : [];
+            if (!logical || !data.length) return;
+            // 左边界第一根对应的日期
+            const fromIndex = Math.max(0, Math.min(data.length - 1, Math.floor(logical.from)));
+            const from = timeToKey(data[fromIndex].time);
+            // 窗口宽度（含右侧空白）
+            const bars = Math.round((logical.to - logical.from + 1) * 100) / 100;
+            if (!from || !isFinite(bars) || bars <= 0) return;
+            if (uiState.visibleFrom !== from || Math.abs((Number(uiState.visibleBars) || 0) - bars) > 0.01) {
                 uiState.visibleFrom = from;
-                uiState.visibleTo = to;
+                uiState.visibleBars = bars;
                 saveUiState();
             }
         }
         
         function scheduleRangeSave() {
+            if (stockSwitchInProgress || rangeSaveSuppressed || !rangeUserGesture) return;
             if (rangeSaveTimer) clearTimeout(rangeSaveTimer);
             rangeSaveTimer = setTimeout(() => {
                 rangeSaveTimer = null;
                 saveVisibleRange();
             }, 500);
+        }
+        
+        // 程序化 setData/setVisibleLogicalRange 会触发订阅，短暂抑制避免自触发写回
+        function beginRangeSuppression() {
+            rangeSaveSuppressed = true;
+            rangeUserGesture = false;
+            if (rangeSaveTimer) {
+                clearTimeout(rangeSaveTimer);
+                rangeSaveTimer = null;
+            }
+            if (rangeSaveSuppressTimer) clearTimeout(rangeSaveSuppressTimer);
+            rangeSaveSuppressTimer = setTimeout(() => {
+                rangeSaveSuppressTimer = null;
+                rangeSaveSuppressed = false;
+            }, RANGE_SAVE_SUPPRESS_MS);
+        }
+        
+        // 切股/重复点击前，把尚未落盘的用户拖动立即保存，避免防抖任务被取消
+        function flushPendingRangeSave() {
+            if (!rangeSaveTimer) return;
+            clearTimeout(rangeSaveTimer);
+            rangeSaveTimer = null;
+            saveVisibleRange();
+        }
+        
+        // 切股时短暂隐藏图表，避免 setData 到最终区间套用之间的中间帧被呈现
+        function setChartVisibility(visible) {
+            const container = document.getElementById('chart-container');
+            if (container) container.style.visibility = visible ? '' : 'hidden';
+        }
+        
+        // 等两帧再显示，确保 lightweight-charts 已按最终区间完成绘制
+        function revealChartAfterRange(token) {
+            requestAnimationFrame(() => {
+                if (token !== showStockToken) return;
+                requestAnimationFrame(() => {
+                    if (token !== showStockToken) return;
+                    setChartVisibility(true);
+                });
+            });
         }
         
         function waitForApi() {
@@ -602,9 +686,27 @@ def get_kline_html() -> str:
         }
         
         async function showStock(stockCode, stockName) {
+            // 重复点击同一只股票：保留当前视图，不重新套用保存区间
+            flushPendingRangeSave();
+            rangeUserGesture = false;
+            if (chart && currentStockCode === stockCode && currentBarCount > 0) {
+                return;
+            }
+            // 每次切股递增；过期请求与过期 reveal 直接丢弃，快速连点只呈现最后一只
+            const token = ++showStockToken;
+            // 新请求期间保持当前图表可见，避免数据加载等待时出现空白；数据到达后再短暂隐藏
+            setChartVisibility(true);
+            // 切换股票期间禁止保存，防止请求等待期间把上一只股票的区间写回
+            stockSwitchInProgress = true;
+            if (rangeSaveTimer) {
+                clearTimeout(rangeSaveTimer);
+                rangeSaveTimer = null;
+            }
+            let revealScheduled = false;
             try {
                 await waitForApi();
                 await uiStateReady;
+                if (token !== showStockToken) return;
                 
                 // 更新标题
                 document.getElementById('header-title').textContent = `${stockCode} / ${stockName}`;
@@ -619,6 +721,7 @@ def get_kline_html() -> str:
                 
                 // 加载数据（加载完整历史，缩放时由图表自行调整可见区间）
                 const result = await window.pywebview.api.get_kline_data(stockCode, 2000);
+                if (token !== showStockToken) return;
                 if (result && result.length > 0) {
                     const candles = result.map(d => ({
                         time: d.date, open: d.open,
@@ -629,6 +732,9 @@ def get_kline_html() -> str:
                         color: d.close >= d.open ? 'rgba(108, 203, 95, 0.3)' : 'rgba(247, 99, 99, 0.3)',
                     }));
                     
+                    currentBarCount = candles.length;
+                    // 数据到齐后隐藏，等最终区间一次设定完再双 rAF 显示，避免中间帧
+                    setChartVisibility(false);
                     candleSeries.setData(candles);
                     volumeSeries.setData(volumes);
                     
@@ -675,13 +781,27 @@ def get_kline_html() -> str:
                     }
                     updateVpSlopeValue(null);
                     
-                    // 恢复上次显示的日期范围，否则默认显示最近120个交易日
+                    // 一次定位：左边界日期对应的下标 + 窗口宽度，直接换算成 logical range
+                    beginRangeSuppression();
+                    const totalBars = candles.length;
+                    const savedBars = Number(uiState.visibleBars);
+                    const savedBarsValid = isFinite(savedBars) && savedBars > 0;
+                    let startIndex = 0;
+                    if (uiState.visibleFrom) {
+                        startIndex = candles.findIndex(c => c.time >= uiState.visibleFrom);
+                        if (startIndex < 0) startIndex = 0;
+                    }
+                    // 老数据没有 visibleBars：默认显示从 visibleFrom 到最新，最多 120 根
+                    let bars = savedBarsValid ? savedBars : DEFAULT_VISIBLE_BARS;
+                    if (!savedBarsValid && uiState.visibleFrom) {
+                        bars = Math.min(DEFAULT_VISIBLE_BARS, Math.max(1, totalBars - startIndex));
+                    }
                     let rangeRestored = false;
-                    if (uiState.visibleFrom && uiState.visibleTo) {
+                    if (uiState.visibleFrom) {
                         try {
-                            chart.timeScale().setVisibleRange({
-                                from: uiState.visibleFrom,
-                                to: uiState.visibleTo,
+                            chart.timeScale().setVisibleLogicalRange({
+                                from: startIndex,
+                                to: startIndex + bars - 1,
                             });
                             rangeRestored = true;
                         } catch (e) {
@@ -689,21 +809,23 @@ def get_kline_html() -> str:
                         }
                     }
                     if (!rangeRestored) {
-                        const totalBars = candles.length;
-                        const visibleBars = 120;
-                        if (totalBars > visibleBars) {
+                        if (totalBars > bars) {
                             chart.timeScale().setVisibleLogicalRange({
-                                from: totalBars - visibleBars,
-                                to: totalBars + 0.5,
+                                from: totalBars - bars,
+                                to: totalBars - 1,
                             });
                         } else {
                             chart.timeScale().fitContent();
                         }
                     }
+                    // 最终区间已一次性设定，等两帧再显示，确保中间帧不呈现
+                    revealScheduled = true;
+                    revealChartAfterRange(token);
                 }
                 
                 // 加载持仓 ATRx3 止损信息（仅持仓股可用，口径与持仓tab加粗一致）
                 const atrInfo = await window.pywebview.api.get_atr_stop_info(stockCode);
+                if (token !== showStockToken) return;
                 const atrCb = document.getElementById('atr-stop-checkbox');
                 const atrLabel = document.getElementById('atr-stop-label');
                 const atrValue = document.getElementById('atr-stop-value');
@@ -723,6 +845,12 @@ def get_kline_html() -> str:
                 updateAtrStopSeries();
             } catch (e) {
                 console.error('显示股票失败:', e);
+            } finally {
+                if (token === showStockToken) {
+                    stockSwitchInProgress = false;
+                    // 异常/空数据兜底显示，避免一直隐藏
+                    if (!revealScheduled) setChartVisibility(true);
+                }
             }
         }
         
@@ -735,7 +863,8 @@ def get_kline_html() -> str:
                     uiState.bollinger = !!state.bollinger;
                     uiState.ama = !!state.ama;
                     uiState.visibleFrom = state.visibleFrom || null;
-                    uiState.visibleTo = state.visibleTo || null;
+                    const savedBars = Number(state.visibleBars);
+                    uiState.visibleBars = (isFinite(savedBars) && savedBars > 0) ? savedBars : null;
                     if (state.vegas) document.getElementById('vegas-checkbox').checked = true;
                     if (state.bollinger) document.getElementById('bollinger-checkbox').checked = true;
                     if (state.ama) document.getElementById('ama-checkbox').checked = true;
@@ -777,10 +906,10 @@ class KLineAPI:
     
     def get_ui_state(self) -> Dict:
         """
-        获取K线窗口UI状态（复选框选中状态与可视日期范围）
+        获取K线窗口UI状态（复选框选中状态与可视范围）
         
         Returns:
-            包含 vegas、bollinger、ama 复选框状态及 visibleFrom、visibleTo 的字典
+            包含 vegas、bollinger、ama 复选框状态及 visibleFrom、visibleBars 的字典
         """
         state = load_window_state('kline_ui') or {}
         return {
@@ -788,7 +917,7 @@ class KLineAPI:
             'bollinger': bool(state.get('bollinger', False)),
             'ama': bool(state.get('ama', False)),
             'visibleFrom': state.get('visibleFrom'),
-            'visibleTo': state.get('visibleTo'),
+            'visibleBars': state.get('visibleBars'),
         }
     
     def save_ui_state(self, state: Dict) -> None:
@@ -796,14 +925,14 @@ class KLineAPI:
         保存K线窗口UI状态
         
         Args:
-            state: 包含 vegas、bollinger、ama、visibleFrom、visibleTo 的字典
+            state: 包含 vegas、bollinger、ama、visibleFrom、visibleBars 的字典
         """
         save_window_state('kline_ui', {
             'vegas': bool(state.get('vegas', False)),
             'bollinger': bool(state.get('bollinger', False)),
             'ama': bool(state.get('ama', False)),
             'visibleFrom': state.get('visibleFrom'),
-            'visibleTo': state.get('visibleTo'),
+            'visibleBars': state.get('visibleBars'),
         })
     
     def get_kline_data(self, stock_code: str, days: int = 120) -> List[Dict]:
