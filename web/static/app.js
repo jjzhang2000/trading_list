@@ -65,7 +65,6 @@ const state = {
     scoreWatermark: null,
     klineReady: false,
     klinePending: null,
-    toastTimer: null,
     tradeUploadBusy: false,
     uploadNote: '',
 };
@@ -126,14 +125,6 @@ function pad2(value) {
 function nowTime() {
     const d = new Date();
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-}
-
-function toast(message, type = 'info') {
-    const el = $('#toast');
-    el.textContent = message;
-    el.className = `toast show ${type}`;
-    clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => { el.className = 'toast'; }, 3600);
 }
 
 /* ---------- 运行日志 ---------- */
@@ -509,7 +500,15 @@ function showScoreHistory(item) {
             if (token !== state.scoreToken) return;
             if (err.name === 'AbortError') {
                 renderEmptyChart('加载超时，请重试');
-                toast('总分历史加载超时，请重试', 'error');
+                showFloat({
+                    key: 'chart',
+                    title: '图表',
+                    status: '失败',
+                    tone: 'failed',
+                    message: '总分历史加载超时，请重试',
+                    duration: 6000,
+                    closable: true,
+                });
                 appendLog(`计算 ${item.code} 指标总分历史超时`);
                 return;
             }
@@ -660,10 +659,26 @@ async function buyStock(item) {
         });
         const msg = `已记录临时买入 ${item.code} ${item.name}：${res.count} 条，买入价格 ${res.price}`;
         appendLog(msg);
-        toast(msg, 'success');
+        showFloat({
+            key: 'trade',
+            title: '买卖记录',
+            status: '成功',
+            tone: 'succeeded',
+            message: msg,
+            duration: 6000,
+            closable: true,
+        });
     } catch (err) {
         appendLog(`记录买入失败: ${err.message}`);
-        toast(`记录买入失败：${err.message}`, 'error');
+        showFloat({
+            key: 'trade',
+            title: '买卖记录',
+            status: '失败',
+            tone: 'failed',
+            message: `记录买入失败：${err.message}`,
+            duration: 6000,
+            closable: true,
+        });
     }
 }
 
@@ -679,16 +694,32 @@ async function sellStock(item) {
         });
         const msg = `已记录临时卖出 ${item.code} ${item.name}：${res.count} 条，卖出价格 ${res.price}`;
         appendLog(msg);
-        toast(msg, 'success');
+        showFloat({
+            key: 'trade',
+            title: '买卖记录',
+            status: '成功',
+            tone: 'succeeded',
+            message: msg,
+            duration: 6000,
+            closable: true,
+        });
     } catch (err) {
         appendLog(`记录卖出失败: ${err.message}`);
-        toast(`记录卖出失败：${err.message}`, 'error');
+        showFloat({
+            key: 'trade',
+            title: '买卖记录',
+            status: '失败',
+            tone: 'failed',
+            message: `记录卖出失败：${err.message}`,
+            duration: 6000,
+            closable: true,
+        });
     }
 }
 
 /* ---------- 小浮层 ---------- */
 
-const FLOAT_KEYS = ['job', 'upload', 'query'];
+const FLOAT_KEYS = ['job', 'upload', 'query', 'trade', 'task', 'chart', 'stats'];
 const floatPool = new Map();
 
 function ensureFloat(key) {
@@ -972,7 +1003,6 @@ function failJobTracking(message) {
         duration: 6000,
         closable: false,
     });
-    toast(message, 'error');
 }
 
 async function pollJob() {
@@ -1015,40 +1045,33 @@ function handleJobFinished(job) {
         if (job.type === 'screen' && job.result) {
             applyScreenResult(job.result);
             switchTab('stock');
-            const counts = job.result.counts || {};
-            toast(
-                `筛选完成：股票 ${counts.stock || 0} 只，ETF ${counts.etf || 0} 只，` +
-                `持仓 ${counts.holding || 0} 只，历史 ${counts.history || 0} 只`,
-                'success'
-            );
             // 与桌面端一致：筛选结束后自动执行每日策略
             startJob('daily-strategy');
         } else if (job.type === 'daily-strategy' && job.result) {
             state.daily = job.result;
             renderDaily();
             switchTab('daily');
-            if (job.result.error) {
-                toast(`每日策略失败：${job.result.error}`, 'error');
-            } else {
-                toast('每日策略计算完成', 'success');
-            }
         } else if (job.type === 'data-update' && job.result) {
-            toast(
-                `数据更新完成：成功 ${job.result.success} 只，失败 ${job.result.fail} 只`,
-                'success'
-            );
+            showFloat({
+                key: 'job',
+                title: state.job.title || '数据更新',
+                status: STATUS_TEXT.succeeded,
+                tone: 'succeeded',
+                message: `数据更新完成：成功 ${job.result.success} 只，失败 ${job.result.fail} 只`,
+                duration: 6000,
+                closable: false,
+            });
         }
     } else if (job.status === 'failed') {
-        toast(`任务失败：${job.error || '未知错误'}`, 'error');
+        appendLog(`任务失败：${job.error || '未知错误'}`);
     } else if (job.status === 'cancelled') {
-        toast('任务已取消', 'warning');
+        appendLog('任务已取消');
     }
     loadDates();
 }
 
-async function startJob(kind, { auto = false } = {}) {
+async function startJob(kind) {
     if (state.job.active) {
-        if (!auto) toast('已有长任务在运行，请等待完成或先取消', 'warning');
         return;
     }
 
@@ -1063,10 +1086,17 @@ async function startJob(kind, { auto = false } = {}) {
         if (err.status === 409 && detail && detail.active_job_id) {
             // 已有任务在跑：接管跟踪，不重复排队
             if (!state.job.active) beginTracking(detail.active_job_id);
-            if (!auto) toast('已有长任务在运行，已切换为跟踪该任务', 'warning');
             return;
         }
-        toast(err.message, 'error');
+        showFloat({
+            key: 'task',
+            title: '任务',
+            status: '失败',
+            tone: 'failed',
+            message: err.message,
+            duration: 6000,
+            closable: true,
+        });
     }
 }
 
@@ -1075,9 +1105,16 @@ async function cancelJob() {
     try {
         const job = await apiFetch(`api/jobs/${state.job.id}/cancel`, { method: 'POST' });
         renderJob(job);
-        toast('已请求取消任务', 'warning');
     } catch (err) {
-        toast(err.message, 'error');
+        showFloat({
+            key: 'task',
+            title: '任务',
+            status: '失败',
+            tone: 'failed',
+            message: err.message,
+            duration: 6000,
+            closable: true,
+        });
     }
 }
 
@@ -1182,7 +1219,15 @@ async function refreshTradeStats() {
         appendLog(`交易盈亏统计完成，共 ${accounts.length} 个账户`);
     } catch (err) {
         appendLog(`交易盈亏统计失败: ${err.message}`);
-        toast(`交易盈亏统计失败：${err.message}`, 'error');
+        showFloat({
+            key: 'stats',
+            title: '交易统计',
+            status: '失败',
+            tone: 'failed',
+            message: `交易盈亏统计失败：${err.message}`,
+            duration: 6000,
+            closable: true,
+        });
     }
 }
 
@@ -1259,7 +1304,15 @@ async function onTradeFileSelected(event) {
     event.target.value = '';
     if (!file || state.tradeUploadBusy) return;
     if (!/\.(xlsx|xls)$/i.test(file.name)) {
-        toast('仅支持 Excel 文件（.xlsx/.xls）', 'warning');
+        showFloat({
+            key: 'upload',
+            title: '上传交易流水',
+            status: '提示',
+            tone: 'warning',
+            message: '仅支持 Excel 文件（.xlsx/.xls）',
+            duration: 6000,
+            closable: true,
+        });
         return;
     }
 
@@ -1290,7 +1343,6 @@ async function onTradeFileSelected(event) {
         showUploadResult(data);
     } catch (err) {
         showUploadResult({ error: err.message });
-        toast(`上传处理失败：${err.message}`, 'error');
     } finally {
         setTradeUploadBusy(false);
     }
@@ -1358,5 +1410,5 @@ document.addEventListener('DOMContentLoaded', () => {
     loadStartupHoldings()
         .then(restoreLastJobs)
         // 页面加载/刷新后自动发起筛选；若已有任务在跑则静默接管
-        .then(() => startJob('screen', { auto: true }));
+        .then(() => startJob('screen'));
 });

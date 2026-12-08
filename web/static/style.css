@@ -178,6 +178,7 @@ input[type="checkbox"] {
 .float-status.cancelling { color: #b36b00; }
 .float-status.succeeded { color: var(--up); }
 .float-status.failed { color: var(--down); }
+.float-status.warning { color: #b36b00; }
 .float-status.cancelled { color: #b36b00; }
 
 .float-note {
@@ -489,26 +490,3 @@ input[type="checkbox"] {
 }
 
 .context-menu button:hover { background: #cce8ff; border: none; }
-
-.toast {
-    position: fixed;
-    right: 18px;
-    bottom: 18px;
-    z-index: 4000;
-    max-width: 420px;
-    background: #ffffff;
-    color: var(--text);
-    border: 1px solid #a0a0a0;
-    border-left: 4px solid var(--select);
-    box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.3);
-    padding: 8px 12px;
-    opacity: 0;
-    transform: translateY(6px);
-    pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-.toast.show { opacity: 1; transform: translateY(0); }
-.toast.success { border-left-color: var(--up); }
-.toast.error { border-left-color: var(--down); }
-.toast.warning { border-left-color: #e8930c; }
