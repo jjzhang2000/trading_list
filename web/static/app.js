@@ -4,6 +4,9 @@
 
 const API_BASE = new URL('.', location.href).pathname;
 
+/* 与 CSS 变量 --font-ui 同源：ECharts 画布文字需显式传入字体栈 */
+const UI_FONT = getComputedStyle(document.body).fontFamily;
+
 const STANDARD_COLUMNS = [
     { key: 'code', label: '代码', align: 'center', width: '12%' },
     { key: 'name', label: '股票', align: 'left', width: '18%' },
@@ -62,7 +65,6 @@ const state = {
     scoreChart: null,
     scoreToken: 0,
     scoreAbort: null,
-    scoreWatermark: null,
     klineReady: false,
     klinePending: null,
     tradeUploadBusy: false,
@@ -346,41 +348,6 @@ function fitScoreChart() {
         Math.abs(chart.getHeight() - dom.clientHeight) > 1) {
         chart.resize();
     }
-    positionScoreWatermark();
-}
-
-function positionScoreWatermark() {
-    const chart = state.scoreChart;
-    if (!chart || !state.scoreWatermark) return;
-
-    const gridModel = chart.getModel().getComponent('grid');
-    const rect = gridModel && gridModel.coordinateSystem
-        ? gridModel.coordinateSystem.getRect() : null;
-    if (!rect) return;
-
-    const text = state.scoreWatermark;
-    // 全角按 1、半角按 0.55 估算宽度，保证水印不超出绘图区
-    const units = Array.from(text)
-        .reduce((sum, ch) => sum + (ch.charCodeAt(0) > 0xff ? 1 : 0.55), 0);
-    const byHeight = rect.height * 0.16;
-    const byWidth = (rect.width - 24) / Math.max(units, 1);
-    const fontSize = Math.max(14, Math.min(42, Math.round(Math.min(byHeight, byWidth))));
-
-    chart.setOption({
-        graphic: [{
-            id: 'score-watermark',
-            type: 'text',
-            left: rect.x + 12,
-            top: rect.y + 12,
-            z: 0,
-            silent: true,
-            style: {
-                text,
-                fill: '#555555',
-                font: `900 ${fontSize}px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif`,
-            },
-        }],
-    });
 }
 
 function initScoreChart() {
@@ -399,22 +366,32 @@ function initScoreChart() {
 function renderEmptyChart(text) {
     const chart = state.scoreChart;
     if (!chart) return;
-    state.scoreWatermark = null;
     fitScoreChart();
     chart.clear();
     chart.setOption({
+        textStyle: { fontFamily: UI_FONT },
         title: {
             text,
             left: 'center',
             top: 'middle',
-            textStyle: { color: '#8a8a8a', fontSize: 12, fontWeight: 'normal' },
+            textStyle: { color: '#8a8a8a', fontSize: 12, fontWeight: 'normal', fontFamily: UI_FONT },
         },
     });
 }
 
+function setScoreChartTitle(item) {
+    const title = $('#score-chart-title');
+    if (!title) return;
+    if (!item || !item.code) {
+        title.textContent = '';
+        return;
+    }
+    title.textContent = item.name ? `${item.code} / ${item.name}` : item.code;
+}
+
 function showScoreHistory(item) {
     const chart = state.scoreChart;
-    const watermark = item.name ? `${item.code} / ${item.name}` : item.code;
+    setScoreChartTitle(item);
     if (!chart) return;
 
     // 新选择取消旧请求，并用 token 防止旧响应覆盖新图
@@ -428,6 +405,7 @@ function showScoreHistory(item) {
         color: '#9cdcfe',
         textColor: '#d4d4d4',
         maskColor: 'rgba(30, 30, 30, 0.75)',
+        fontFamily: UI_FONT,
     };
     chart.showLoading(loading);
 
@@ -449,15 +427,15 @@ function showScoreHistory(item) {
             }
             chart.clear();
             fitScoreChart();
-            state.scoreWatermark = watermark;
             chart.setOption({
                 animation: false,
+                textStyle: { fontFamily: UI_FONT },
                 grid: { left: 8, right: 16, top: 26, bottom: 8, containLabel: true },
                 tooltip: {
                     trigger: 'axis',
                     backgroundColor: '#252526',
                     borderColor: '#3c3c3c',
-                    textStyle: { color: '#d4d4d4', fontSize: 12 },
+                    textStyle: { color: '#d4d4d4', fontSize: 12, fontFamily: UI_FONT },
                     axisPointer: { lineStyle: { color: '#555555' } },
                 },
                 xAxis: {
@@ -495,7 +473,6 @@ function showScoreHistory(item) {
                     },
                 }],
             });
-            positionScoreWatermark();
         })
         .catch((err) => {
             if (token !== state.scoreToken) return;

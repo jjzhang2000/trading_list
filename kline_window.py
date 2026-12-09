@@ -24,7 +24,7 @@ def get_kline_html() -> str:
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
             background: #1e1e1e;
             color: #d4d4d4;
             display: flex;
@@ -170,6 +170,7 @@ def get_kline_html() -> str:
                 layout: {
                     background: { type: 'solid', color: '#1e1e1e' },
                     textColor: '#d4d4d4',
+                    fontFamily: getComputedStyle(document.body).fontFamily,
                 },
                 grid: {
                     vertLines: { color: 'rgba(192, 192, 192, 0.1)' },

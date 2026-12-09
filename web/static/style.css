@@ -1,4 +1,5 @@
 :root {
+    --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
     --bg: #eef1f5;
     --panel: #fafbfd;
     --field: #ffffff;
@@ -24,9 +25,14 @@ html, body { height: 100%; }
 body {
     background: linear-gradient(180deg, #181818 0%, #121212 100%);
     color: var(--text);
-    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-family: var(--font-ui);
     font-size: 12px;
     overflow: hidden;
+}
+
+/* 表单控件默认不继承字体，统一显式指定 */
+button, input, select, textarea {
+    font-family: var(--font-ui);
 }
 
 button {
@@ -329,8 +335,8 @@ input[type="checkbox"] {
 .notebook {
     flex: 3;
     min-height: 0;
-    /* 内容 424.5px + 上下边框 2px：标签栏 25px + 表头 24.5px + 15 × 25px 行高 */
-    max-height: 426.5px;
+    /* 内容 427.5px + 上下边框 2px：标签栏 28px + 表头 24.5px + 15 × 25px 行高 */
+    max-height: 429.5px;
     display: flex;
     flex-direction: column;
     background: #1e1e1e;
@@ -345,8 +351,8 @@ input[type="checkbox"] {
     align-items: flex-end;
     gap: 2px;
     padding: 0 4px;
-    border-bottom: 1px solid #3c3c3c;
-    background: #252526;
+    border-bottom: 1px solid #333333;
+    background: #333333;
     flex-shrink: 0;
     white-space: nowrap;
 }
@@ -356,12 +362,17 @@ input[type="checkbox"] {
     border-radius: 0;
     background: transparent;
     color: #a0a0a0;
-    padding: 4px 6px;
-    min-height: 25px;
-    margin-bottom: -1px;
+    padding: 0 4px;
+    min-height: 27px;
+    line-height: 27px;
+    margin-bottom: 0;
     flex-shrink: 0;
     position: relative;
     z-index: 0;
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: normal;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
 
@@ -374,7 +385,7 @@ input[type="checkbox"] {
 .tabs button.active {
     background: transparent;
     color: #ffffff;
-    font-weight: 600;
+    font-weight: 700;
     border: none;
 }
 
@@ -550,6 +561,26 @@ input[type="checkbox"] {
     flex-direction: column;
     background: #1e1e1e;
     border: 1px solid #555555;
+}
+
+/* 与右侧 K 线标题行同色、同高观感 */
+.chart-title {
+    flex: 0 0 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    background: #333333;
+    border-bottom: 1px solid #333333;
+    color: #d4d4d4;
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: normal;
+    line-height: 27px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 #score-chart {
