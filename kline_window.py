@@ -65,7 +65,7 @@ def get_kline_html() -> str:
             grid-template-columns: auto 1fr;
             align-items: center;
             column-gap: 6px;
-            width: 236px;
+            width: 210px;
             height: 135px;
             box-sizing: border-box;
             padding: 7px 12px;
@@ -199,7 +199,7 @@ def get_kline_html() -> str:
         let vegasIndexMap = {};
         const DEFAULT_VISIBLE_BARS = 120;
         const RANGE_SAVE_SUPPRESS_MS = 600;
-        let uiState = { vegas: false, bollinger: false, ama: false, visibleFrom: null, visibleBars: null };
+        let uiState = { vegas: false, bollinger: false, ama: false, atrStop: null, visibleFrom: null, visibleBars: null };
         let rangeSaveTimer = null;
         let rangeSaveSuppressTimer = null;
         let rangeSaveSuppressed = false;
@@ -736,6 +736,8 @@ def get_kline_html() -> str:
                     vegas: document.getElementById('vegas-checkbox').checked,
                     bollinger: document.getElementById('bollinger-checkbox').checked,
                     ama: document.getElementById('ama-checkbox').checked,
+                    // null 表示用户从未显式改过 ATR 开关，持仓股默认勾选；true/false 为显式选择
+                    atrStop: uiState.atrStop,
                     visibleFrom: uiState.visibleFrom || null,
                     visibleBars: uiState.visibleBars || null,
                 });
@@ -1003,6 +1005,8 @@ def get_kline_html() -> str:
                     }
                     atrCb.disabled = false;
                     atrLabel.classList.remove('disabled');
+                    // 用户未显式设置过则默认勾选，显式取消过则尊重用户选择
+                    atrCb.checked = uiState.atrStop === null ? true : uiState.atrStop;
                     updateAtrValue(latestBar ? latestBar.time : null);
                 } else {
                     currentAtrStopData = null;
@@ -1033,6 +1037,7 @@ def get_kline_html() -> str:
                     uiState.vegas = !!state.vegas;
                     uiState.bollinger = !!state.bollinger;
                     uiState.ama = !!state.ama;
+                    uiState.atrStop = (state.atrStop === true || state.atrStop === false) ? state.atrStop : null;
                     uiState.visibleFrom = state.visibleFrom || null;
                     const savedBars = Number(state.visibleBars);
                     uiState.visibleBars = (isFinite(savedBars) && savedBars > 0) ? savedBars : null;
@@ -1063,9 +1068,11 @@ def get_kline_html() -> str:
             updateAmaSeries();
             saveUiState();
         });
-        // ATRx3止损线复选框切换事件（仅持仓股可用，不持久化选中状态）
+        // ATRx3止损线复选框切换事件（仅持仓股可用；显式选择写入 atrStop，未设置时持仓股默认勾选）
         document.getElementById('atr-stop-checkbox').addEventListener('change', () => {
+            uiState.atrStop = document.getElementById('atr-stop-checkbox').checked;
             updateAtrStopSeries();
+            saveUiState();
         });
     </script>
 </body>
@@ -1087,6 +1094,7 @@ class KLineAPI:
             'vegas': bool(state.get('vegas', False)),
             'bollinger': bool(state.get('bollinger', False)),
             'ama': bool(state.get('ama', False)),
+            'atrStop': state.get('atrStop'),
             'visibleFrom': state.get('visibleFrom'),
             'visibleBars': state.get('visibleBars'),
         }
@@ -1096,12 +1104,13 @@ class KLineAPI:
         保存K线窗口UI状态
         
         Args:
-            state: 包含 vegas、bollinger、ama、visibleFrom、visibleBars 的字典
+            state: 包含 vegas、bollinger、ama、atrStop、visibleFrom、visibleBars 的字典
         """
         save_window_state('kline_ui', {
             'vegas': bool(state.get('vegas', False)),
             'bollinger': bool(state.get('bollinger', False)),
             'ama': bool(state.get('ama', False)),
+            'atrStop': state.get('atrStop'),
             'visibleFrom': state.get('visibleFrom'),
             'visibleBars': state.get('visibleBars'),
         })
