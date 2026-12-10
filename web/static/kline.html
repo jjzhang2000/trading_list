@@ -68,10 +68,12 @@
             height: 135px;
             box-sizing: border-box;
             padding: 7px 12px;
-            background: #252526;
-            border: 1px solid #555555;
+            background: rgba(37, 37, 38, 0.6);
+            border: 1px solid rgba(85, 85, 85, 0.45);
             border-radius: 4px;
             box-shadow: none;
+            backdrop-filter: blur(2px);
+            -webkit-backdrop-filter: blur(2px);
             color: #d4d4d4;
             font-size: 11px;
             line-height: 16px;
@@ -83,10 +85,24 @@
             text-align: right;
             white-space: nowrap;
             font-variant-numeric: tabular-nums;
+            justify-self: end;
         }
         .indicator-blank {
             grid-column: 1 / -1;
             height: 16px;
+        }
+        /* 半透明浮层：文字加 1px 暗色阴影，保证压在 K 线上仍清晰 */
+        .info-bar,
+        .indicator-panel {
+            text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
+        }
+        /* 底板更透后，仅给文字块（标签/数值/开关行）加一层暗底，保证压红/绿柱时仍达 WCAG AA */
+        .info-bar .label,
+        .info-bar .value,
+        .indicator-panel .vegas-toggle,
+        .indicator-panel .indicator-value {
+            background: rgba(24, 24, 24, 0.75);
+            border-radius: 2px;
         }
         .vegas-toggle.disabled {
             cursor: default;
@@ -109,10 +125,12 @@
             width: 160px;
             box-sizing: border-box;
             padding: 7px 12px;
-            background: #252526;
-            border: 1px solid #555555;
+            background: rgba(37, 37, 38, 0.6);
+            border: 1px solid rgba(85, 85, 85, 0.45);
             border-radius: 4px;
             box-shadow: none;
+            backdrop-filter: blur(2px);
+            -webkit-backdrop-filter: blur(2px);
             font-size: 11px;
             line-height: 16px;
             font-variant-numeric: tabular-nums;
@@ -130,7 +148,7 @@
             border-bottom: 1px solid #3c3c3c;
         }
         .info-bar .label { color: #a0a0a0; white-space: nowrap; }
-        .info-bar .value { color: #d4d4d4; text-align: right; white-space: nowrap; }
+        .info-bar .value { color: #d4d4d4; text-align: right; white-space: nowrap; justify-self: end; }
         .info-bar .value.up { color: #6ccb5f; }
         .info-bar .value.down { color: #f76363; }
         .info-bar .value.neutral { color: #d4d4d4; }
@@ -243,6 +261,12 @@
             });
             chart.priceScale('volume').applyOptions({
                 scaleMargins: { top: 0.8, bottom: 0 },
+            });
+            
+            // 主价格轴上边距：库默认 top=0.2，会把最高柱顶固定在画布 20%（约 170px）处，
+            // 与浮层下沿（143px+8px）几乎重合，看起来像 K 线被浮层挡住。收紧后 K 线可用满画布高度。
+            chart.priceScale('right').applyOptions({
+                scaleMargins: { top: 0.06, bottom: 0.1 },
             });
             
             // 监听resize
