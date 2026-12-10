@@ -91,16 +91,38 @@ def get_kline_html() -> str:
         }
         .info-bar {
             position: absolute;
-            top: 10px;
-            left: 10px;
-            background: rgba(30, 30, 30, 0.9);
-            padding: 8px 12px;
+            top: 8px;
+            left: 8px;
+            display: grid;
+            grid-template-columns: auto 1fr;
+            column-gap: 6px;
+            width: 160px;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            background: #252526;
+            border: 1px solid #555555;
             border-radius: 4px;
-            font-size: 13px;
+            box-shadow: none;
+            font-size: 11px;
+            line-height: 16px;
+            font-variant-numeric: tabular-nums;
             z-index: 1000;
             pointer-events: none;
         }
-        .info-bar span { margin-right: 15px; }
+        .info-bar:empty { display: none; }
+        .info-bar .title {
+            grid-column: 1 / -1;
+            color: #e0e0e0;
+            font-weight: 600;
+            padding-bottom: 3px;
+            margin-bottom: 3px;
+            border-bottom: 1px solid #3c3c3c;
+        }
+        .info-bar .label { color: #a0a0a0; white-space: nowrap; }
+        .info-bar .value { color: #d4d4d4; text-align: right; white-space: nowrap; }
+        .info-bar .value.up { color: #6ccb5f; }
+        .info-bar .value.down { color: #f76363; }
+        .info-bar .value.neutral { color: #d4d4d4; }
         .up { color: #6ccb5f; }
         .down { color: #f76363; }
         .neutral { color: #d4d4d4; }
@@ -150,6 +172,8 @@ def get_kline_html() -> str:
         let atrStopSeries = null;
         let currentAtrStopData = null;
         let currentVpSlopeData = null;
+        let latestBar = null;
+        let prevCloseMap = {};
         const DEFAULT_VISIBLE_BARS = 120;
         const RANGE_SAVE_SUPPRESS_MS = 600;
         let uiState = { vegas: false, bollinger: false, ama: false, visibleFrom: null, visibleBars: null };
@@ -211,7 +235,7 @@ def get_kline_html() -> str:
             // 监听鼠标移动更新info bar
             chart.subscribeCrosshairMove(param => {
                 if (!param.time || !param.point) {
-                    updateInfoBar(null);
+                    updateInfoBar(latestBar);
                     updateBollingerBandwidth(null);
                     updateVpSlopeValue(null);
                     return;
@@ -225,7 +249,8 @@ def get_kline_html() -> str:
                         time: param.time,
                         open: data.open, high: data.high,
                         low: data.low, close: data.close,
-                        volume: volData ? volData.value : 0
+                        volume: volData ? volData.value : 0,
+                        prevClose: prevCloseMap[param.time],
                     });
                 }
             });
@@ -272,25 +297,28 @@ def get_kline_html() -> str:
                 return; 
             }
             
-            const change = data.close - data.open;
-            const changePct = (change / data.open * 100).toFixed(2);
-            const changeClass = change > 0 ? 'up' : change < 0 ? 'down' : 'neutral';
+            // 涨跌 = 当日收盘 − 前一日收盘（同一只股票）；首根 K 线无前收盘，显示占位符
+            const hasPrev = data.prevClose != null && isFinite(data.prevClose);
+            const change = hasPrev ? data.close - data.prevClose : 0;
+            const changePct = hasPrev && data.prevClose ? change / data.prevClose * 100 : 0;
+            const changeClass = !hasPrev ? 'neutral' : change > 0 ? 'up' : change < 0 ? 'down' : 'neutral';
             const sign = change > 0 ? '+' : '';
+            const changeText = hasPrev ? `${sign}${change.toFixed(2)} (${sign}${changePct.toFixed(2)}%)` : '—';
             
             infoBar.innerHTML = `
-                <span>O: ${data.open.toFixed(2)}</span>
-                <span>H: ${data.high.toFixed(2)}</span>
-                <span>L: ${data.low.toFixed(2)}</span>
-                <span>C: <span class="${changeClass}">${data.close.toFixed(2)}</span></span>
-                <span class="${changeClass}">${sign}${change.toFixed(2)} (${sign}${changePct}%)</span>
-                <span>Vol: ${formatVolume(data.volume)}</span>
+                <span class="title">${data.time || ''}</span>
+                <span class="label">开盘</span><span class="value">${data.open.toFixed(2)}</span>
+                <span class="label">最高</span><span class="value">${data.high.toFixed(2)}</span>
+                <span class="label">最低</span><span class="value">${data.low.toFixed(2)}</span>
+                <span class="label">收盘</span><span class="value">${data.close.toFixed(2)}</span>
+                <span class="label">涨跌</span><span class="value ${changeClass}">${changeText}</span>
+                <span class="label">成交量</span><span class="value">${formatVolume(data.volume)}</span>
             `;
         }
         
         function formatVolume(vol) {
-            if (vol >= 1e8) return (vol / 1e8).toFixed(2) + '亿';
-            if (vol >= 1e4) return (vol / 1e4).toFixed(2) + '万';
-            return vol.toFixed(0);
+            const v = vol / 1e6;
+            return parseFloat(v.toFixed(v >= 10 ? 1 : 2)) + 'M';
         }
         
         function calcEMA(values, length) {
@@ -697,6 +725,9 @@ def get_kline_html() -> str:
             const token = ++showStockToken;
             // 新请求期间保持当前图表可见，避免数据加载等待时出现空白；数据到达后再短暂隐藏
             setChartVisibility(true);
+            latestBar = null;
+            prevCloseMap = {};
+            updateInfoBar(null);
             // 切换股票期间禁止保存，防止请求等待期间把上一只股票的区间写回
             stockSwitchInProgress = true;
             if (rangeSaveTimer) {
@@ -738,6 +769,17 @@ def get_kline_html() -> str:
                     setChartVisibility(false);
                     candleSeries.setData(candles);
                     volumeSeries.setData(volumes);
+                    const last = result[result.length - 1];
+                    prevCloseMap = {};
+                    for (let i = 0; i < result.length; i++) {
+                        prevCloseMap[result[i].date] = i > 0 ? result[i - 1].close : null;
+                    }
+                    latestBar = {
+                        time: last.date, open: last.open, high: last.high,
+                        low: last.low, close: last.close, volume: last.volume,
+                        prevClose: prevCloseMap[last.date],
+                    };
+                    updateInfoBar(latestBar);
                     
                     // 计算Vegas通道EMA数据（EMA12/144/576）
                     const closes = result.map(d => d.close);
