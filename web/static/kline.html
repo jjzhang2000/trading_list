@@ -42,43 +42,53 @@
             line-height: 27px;
         }
         .vegas-toggle {
-            font-size: 14px;
+            font-size: inherit;
             font-weight: normal;
+            line-height: 16px;
             display: flex;
             align-items: center;
             gap: 4px;
             cursor: pointer;
             user-select: none;
-            color: #d4d4d4;
+            color: #a0a0a0;
+            white-space: nowrap;
         }
         .vegas-toggle input {
             cursor: pointer;
         }
-        .header-controls {
-            display: flex;
+        .indicator-panel {
+            position: absolute;
+            top: 8px;
+            left: 176px;
+            display: grid;
+            grid-template-columns: auto 1fr;
             align-items: center;
-            flex-wrap: wrap;
-            gap: 8px 14px;
-        }
-        .bollinger-bandwidth {
-            font-variant-numeric: tabular-nums;
-            color: #9cdcfe;
-        }
-        .vp-slope-display {
-            font-size: 14px;
-            font-weight: normal;
+            column-gap: 6px;
+            width: 236px;
+            height: 135px;
+            box-sizing: border-box;
+            padding: 7px 12px;
+            background: #252526;
+            border: 1px solid #555555;
+            border-radius: 4px;
+            box-shadow: none;
             color: #d4d4d4;
+            font-size: 11px;
+            line-height: 16px;
+            z-index: 1000;
+            pointer-events: auto;
         }
-        #vp-slope-value {
+        .indicator-value {
+            color: #d4d4d4;
+            text-align: right;
+            white-space: nowrap;
             font-variant-numeric: tabular-nums;
-            color: #9cdcfe;
         }
-        #atr-stop-value {
-            font-variant-numeric: tabular-nums;
-            color: #ffffff;
+        .indicator-blank {
+            grid-column: 1 / -1;
+            height: 16px;
         }
         .vegas-toggle.disabled {
-            color: #666666;
             cursor: default;
         }
         .vegas-toggle.disabled input {
@@ -98,7 +108,7 @@
             column-gap: 6px;
             width: 160px;
             box-sizing: border-box;
-            padding: 10px 12px;
+            padding: 7px 12px;
             background: #252526;
             border: 1px solid #555555;
             border-radius: 4px;
@@ -110,7 +120,8 @@
             pointer-events: none;
         }
         .info-bar:empty { display: none; }
-        .info-bar .title {
+        .info-bar .title,
+        .indicator-panel .title {
             grid-column: 1 / -1;
             color: #e0e0e0;
             font-weight: 600;
@@ -126,31 +137,39 @@
         .up { color: #6ccb5f; }
         .down { color: #f76363; }
         .neutral { color: #d4d4d4; }
+        .mid { color: #e0a03c; }
     </style>
 </head>
 <body>
     <div id="header">
         <span id="header-title">K线图</span>
-        <div class="header-controls">
-            <label class="vegas-toggle">
-                <input type="checkbox" id="vegas-checkbox"> Vegas
-            </label>
-            <label class="vegas-toggle">
-                <input type="checkbox" id="bollinger-checkbox"> Bollinger Bands
-                <span id="bollinger-bandwidth" class="bollinger-bandwidth"></span>
-            </label>
-            <label class="vegas-toggle">
-                <input type="checkbox" id="ama-checkbox"> AMA
-            </label>
-            <label class="vegas-toggle disabled" id="atr-stop-label">
-                <input type="checkbox" id="atr-stop-checkbox" disabled> ATRx3止损线
-                <span id="atr-stop-value"></span>
-            </label>
-            <span class="vp-slope-display">VP Slope <span id="vp-slope-value"></span></span>
-        </div>
     </div>
     <div id="chart-container">
         <div class="info-bar" id="info-bar"></div>
+        <div class="indicator-panel" id="indicator-panel">
+            <div class="title" id="indicator-title">指标</div>
+            <label class="vegas-toggle">
+                <input type="checkbox" id="vegas-checkbox"> Vegas
+            </label>
+            <span id="vegas-trend" class="indicator-value"></span>
+            <label class="vegas-toggle">
+                <input type="checkbox" id="bollinger-checkbox"> Bollinger Bands
+            </label>
+            <span id="bollinger-bandwidth" class="bollinger-bandwidth indicator-value"></span>
+            <label class="vegas-toggle">
+                <input type="checkbox" id="ama-checkbox"> Adaptive MA
+            </label>
+            <span id="ama-value" class="indicator-value"></span>
+            <label class="vegas-toggle disabled" id="atr-stop-label">
+                <input type="checkbox" id="atr-stop-checkbox" disabled> ATRx3止损线
+            </label>
+            <span id="atr-stop-value" class="indicator-value"></span>
+            <label class="vegas-toggle disabled" id="vp-slope-label">
+                <input type="checkbox" disabled> VP Slope
+            </label>
+            <span id="vp-slope-value" class="indicator-value"></span>
+            <div class="indicator-blank" aria-hidden="true"></div>
+        </div>
     </div>
     
     <script>
@@ -171,9 +190,12 @@
         let currentAmaData = null;
         let atrStopSeries = null;
         let currentAtrStopData = null;
+        let atrStopMap = {};
         let currentVpSlopeData = null;
         let latestBar = null;
         let prevCloseMap = {};
+        let closeMap = {};
+        let vegasIndexMap = {};
         let loadSeq = 0;
         let currentBarCount = 0;
         const DEFAULT_VISIBLE_BARS = 120;
@@ -288,12 +310,117 @@
             }, true);
         }
         
+        // 布林带开口率分档：10 来自筛选算法（trading_list.py 的 --bandwidth 默认 10.0，
+        // bollingerband.py 用 bandwidth > threshold 判定开口）；5 为本轮新增的产品口径，算法中无此阈值
+        const BB_BANDWIDTH_OPEN = 10.0;
+        const BB_BANDWIDTH_CLOSE = 5.0;
+        
+        function setValueState(el, state) {
+            if (!el) return;
+            el.classList.remove('up', 'down', 'neutral', 'mid');
+            el.classList.add(state);
+        }
+        
+        function hasIndicatorData(time) {
+            if (time == null) return false;
+            const idx = vegasIndexMap[time];
+            const vegasOk = idx !== undefined && currentVegasData && currentVegasData.ema144[idx] != null;
+            const bw = currentBollingerData && currentBollingerData.bandwidthMap
+                ? currentBollingerData.bandwidthMap[time] : null;
+            const vp = currentVpSlopeData && currentVpSlopeData.longMap
+                ? currentVpSlopeData.longMap[time] : null;
+            return vegasOk && bw != null && vp != null;
+        }
+        
+        // 十字线日期缺少任一指标数据时，整体回落到最后交易日，保证标题与各项数值一致
+        function effectiveIndicatorTime(time) {
+            if (hasIndicatorData(time)) return time;
+            return latestBar ? latestBar.time : null;
+        }
+        
+        function updateIndicatorTitle(time) {
+            const el = document.getElementById('indicator-title');
+            if (!el) return;
+            const t = effectiveIndicatorTime(time);
+            el.textContent = t ? `指标 ${t}` : '指标';
+        }
+        
+        function updateVegasTrend(time) {
+            // 与 tech/vegas.py calculate_vegas 一致：>=576 条三线排列，否则退化为两线
+            const el = document.getElementById('vegas-trend');
+            if (!el) return;
+            const t = effectiveIndicatorTime(time);
+            let state = 'neutral';
+            let arrow = '—';
+            const idx = t != null ? vegasIndexMap[t] : undefined;
+            const close = t != null ? closeMap[t] : undefined;
+            if (idx !== undefined && currentVegasData && close != null) {
+                const e12 = currentVegasData.ema12[idx];
+                const e144 = currentVegasData.ema144[idx];
+                const e576 = currentVegasData.ema576[idx];
+                if (e12 != null && e144 != null) {
+                    arrow = '→';
+                    if (e576 != null) {
+                        if (close > e12 && e12 > e144 && e144 > e576) { state = 'up'; arrow = '↗'; }
+                        else if (close < e12 && e12 < e144 && e144 < e576) { state = 'down'; arrow = '↘'; }
+                    } else {
+                        if (close > e12 && e12 > e144) { state = 'up'; arrow = '↗'; }
+                        else if (close < e12 && e12 < e144) { state = 'down'; arrow = '↘'; }
+                    }
+                }
+            }
+            el.textContent = arrow;
+            setValueState(el, state);
+        }
+        
+        // ATR 止损价：仅持仓股可用（数据源 tech/atr_stop.get_holding_stop_info，与持仓tab同口径），
+        // 数值取生效日期当日的止损线，与该日收盘比较上色
+        function updateAtrValue(time) {
+            const el = document.getElementById('atr-stop-value');
+            if (!el) return;
+            const t = effectiveIndicatorTime(time);
+            const stop = t != null && atrStopMap[t] != null ? atrStopMap[t] : null;
+            const close = t != null ? closeMap[t] : null;
+            if (stop == null || close == null) {
+                el.textContent = '—';
+                setValueState(el, 'neutral');
+                return;
+            }
+            el.textContent = stop.toFixed(2);
+            setValueState(el, stop > close ? 'up' : stop < close ? 'down' : 'neutral');
+        }
+
+        // AMA（KAMA，Kaufman 自适应均线）数值：取生效日期当日值，与该日收盘比较上色
+        function updateAmaValue(time) {
+            const el = document.getElementById('ama-value');
+            if (!el) return;
+            const t = effectiveIndicatorTime(time);
+            const v = t != null && currentAmaData && currentAmaData.amaMap ? currentAmaData.amaMap[t] : null;
+            const close = t != null ? closeMap[t] : null;
+            if (v == null || close == null) {
+                el.textContent = '—';
+                setValueState(el, 'neutral');
+                return;
+            }
+            el.textContent = v.toFixed(2);
+            setValueState(el, v > close ? 'up' : v < close ? 'down' : 'neutral');
+        }
+        
         function updateInfoBar(data) {
             const infoBar = document.getElementById('info-bar');
             if (!infoBar) return;
             
             if (!data) { 
                 infoBar.innerHTML = ''; 
+                atrStopMap = {};
+                currentAmaData = null;
+                updateIndicatorTitle(null);
+                const trendEl = document.getElementById('vegas-trend');
+                if (trendEl) { trendEl.textContent = '—'; setValueState(trendEl, 'neutral'); }
+                const amaEl = document.getElementById('ama-value');
+                if (amaEl) { amaEl.textContent = '—'; setValueState(amaEl, 'neutral'); }
+                const atrEl = document.getElementById('atr-stop-value');
+                if (atrEl) { atrEl.textContent = '—'; setValueState(atrEl, 'neutral'); }
                 return; 
             }
             
@@ -302,18 +429,25 @@
             const change = hasPrev ? data.close - data.prevClose : 0;
             const changePct = hasPrev && data.prevClose ? change / data.prevClose * 100 : 0;
             const changeClass = !hasPrev ? 'neutral' : change > 0 ? 'up' : change < 0 ? 'down' : 'neutral';
+            // 开高低收各自与昨收比较上色；无昨收时保持中性
+            const priceClass = (v) => !hasPrev ? 'neutral'
+                : v > data.prevClose ? 'up' : v < data.prevClose ? 'down' : 'neutral';
             const sign = change > 0 ? '+' : '';
             const changeText = hasPrev ? `${sign}${change.toFixed(2)} (${sign}${changePct.toFixed(2)}%)` : '—';
             
             infoBar.innerHTML = `
                 <span class="title">${data.time || ''}</span>
-                <span class="label">开盘</span><span class="value">${data.open.toFixed(2)}</span>
-                <span class="label">最高</span><span class="value">${data.high.toFixed(2)}</span>
-                <span class="label">最低</span><span class="value">${data.low.toFixed(2)}</span>
-                <span class="label">收盘</span><span class="value">${data.close.toFixed(2)}</span>
+                <span class="label">开盘</span><span class="value ${priceClass(data.open)}">${data.open.toFixed(2)}</span>
+                <span class="label">最高</span><span class="value ${priceClass(data.high)}">${data.high.toFixed(2)}</span>
+                <span class="label">最低</span><span class="value ${priceClass(data.low)}">${data.low.toFixed(2)}</span>
+                <span class="label">收盘</span><span class="value ${priceClass(data.close)}">${data.close.toFixed(2)}</span>
                 <span class="label">涨跌</span><span class="value ${changeClass}">${changeText}</span>
                 <span class="label">成交量</span><span class="value">${formatVolume(data.volume)}</span>
             `;
+            updateIndicatorTitle(data.time);
+            updateVegasTrend(data.time);
+            updateAmaValue(data.time);
+            updateAtrValue(data.time);
         }
         
         function formatVolume(vol) {
@@ -542,29 +676,19 @@
             return String(time);
         }
         
-        function bandwidthColor(val) {
-            if (val < 10) return '#f76363';
-            if (val < 20) return '#e8930c';
-            return '#6ccb5f';
-        }
-        
         function updateBollingerBandwidth(time) {
             const el = document.getElementById('bollinger-bandwidth');
             if (!el) return;
             
-            if (!time || !currentBollingerData || !currentBollingerData.bandwidthMap) {
-                el.textContent = '';
-                el.style.color = '';
-                return;
-            }
-            
-            const bw = currentBollingerData.bandwidthMap[timeToKey(time)];
+            const t = effectiveIndicatorTime(time);
+            const bw = t && currentBollingerData && currentBollingerData.bandwidthMap
+                ? currentBollingerData.bandwidthMap[t] : null;
             if (bw != null) {
                 el.textContent = bw.toFixed(1) + '%';
-                el.style.color = bandwidthColor(bw);
+                setValueState(el, bw > BB_BANDWIDTH_OPEN ? 'up' : bw < BB_BANDWIDTH_CLOSE ? 'down' : 'mid');
             } else {
-                el.textContent = '';
-                el.style.color = '';
+                el.textContent = '—';
+                setValueState(el, 'neutral');
             }
         }
         
@@ -587,32 +711,20 @@
             return result;
         }
         
-        function slopeColor(val) {
-            if (val > 0) return '#6ccb5f';
-            if (val < 0) return '#f76363';
-            return '#ffffff';
-        }
-        
         function updateVpSlopeValue(time) {
             const el = document.getElementById('vp-slope-value');
             if (!el) return;
             
-            if (!time || !currentVpSlopeData) {
-                el.textContent = '';
-                return;
-            }
-            
-            const key = timeToKey(time);
-            const longVal = currentVpSlopeData.longMap[key];
-            const shortVal = currentVpSlopeData.shortMap[key];
+            const t = effectiveIndicatorTime(time);
+            const longVal = t && currentVpSlopeData ? currentVpSlopeData.longMap[t] : null;
+            const shortVal = t && currentVpSlopeData ? currentVpSlopeData.shortMap[t] : null;
+            const stateOf = (v) => v > 0 ? 'up' : v < 0 ? 'down' : 'neutral';
+            // 两个斜率各自按自身符号上色；与 vp_slope.py filter_stocks_by_slope 的 slope_long > 0 结论一致
             const parts = [];
-            if (longVal != null) {
-                parts.push(`<span style="color:${slopeColor(longVal)}">${longVal.toFixed(1)}%</span>`);
-            }
-            if (shortVal != null) {
-                parts.push(`<span style="color:${slopeColor(shortVal)}">${shortVal.toFixed(1)}%</span>`);
-            }
-            el.innerHTML = parts.join(' / ');
+            if (longVal != null) parts.push(`<span class="${stateOf(longVal)}">${longVal.toFixed(1)}%</span>`);
+            if (shortVal != null) parts.push(`<span class="${stateOf(shortVal)}">${shortVal.toFixed(1)}%</span>`);
+            el.innerHTML = parts.length ? parts.join(' / ') : '—';
+            setValueState(el, 'neutral');
         }
         
         // 日期范围只存 visibleFrom（窗口左边界第一根的日期）和 visibleBars（窗口根数，含右侧空白）
@@ -797,8 +909,10 @@
                     volumeSeries.setData(volumes);
                     const last = result[result.length - 1];
                     prevCloseMap = {};
+                    closeMap = {};
                     for (let i = 0; i < result.length; i++) {
                         prevCloseMap[result[i].date] = i > 0 ? result[i - 1].close : null;
+                        closeMap[result[i].date] = result[i].close;
                     }
                     latestBar = {
                         time: last.date, open: last.open, high: last.high,
@@ -815,7 +929,10 @@
                         ema576: calcEMA(closes, 576),
                         dates: result.map(d => d.date),
                     };
+                    vegasIndexMap = {};
+                    currentVegasData.dates.forEach((d, i) => { vegasIndexMap[d] = i; });
                     updateVegasSeries();
+                    updateVegasTrend(latestBar.time);
                     
                     // 计算布林带数据（中轨EMA20，上下轨±2倍标准差）
                     currentBollingerData = calcBollinger(closes, 20, 2.0);
@@ -832,7 +949,10 @@
                         ama: calcAMA(closes, 10, 2, 30),
                         dates: result.map(d => d.date),
                     };
+                    currentAmaData.amaMap = {};
+                    currentAmaData.dates.forEach((d, i) => { currentAmaData.amaMap[d] = currentAmaData.ama[i]; });
                     updateAmaSeries();
+                    updateAmaValue(latestBar.time);
                     
                     // 计算Volume Profile Slope数据（slope_long周期100，slope_short周期10，均转为相对收盘价的百分比）
                     const dates = result.map(d => d.date);
@@ -900,16 +1020,23 @@
                 const atrValue = document.getElementById('atr-stop-value');
                 if (atrInfo && atrInfo.available) {
                     currentAtrStopData = atrInfo;
+                    atrStopMap = {};
+                    if (atrInfo.dates) {
+                        for (let i = 0; i < atrInfo.dates.length; i++) {
+                            atrStopMap[atrInfo.dates[i]] = atrInfo.stops ? atrInfo.stops[i] : null;
+                        }
+                    }
                     atrCb.disabled = false;
                     atrLabel.classList.remove('disabled');
-                    atrValue.textContent = atrInfo.latest_stop != null
-                        ? atrInfo.latest_stop.toFixed(2) : '';
+                    updateAtrValue(latestBar ? latestBar.time : null);
                 } else {
                     currentAtrStopData = null;
+                    atrStopMap = {};
                     atrCb.checked = false;
                     atrCb.disabled = true;
                     atrLabel.classList.add('disabled');
-                    atrValue.textContent = '';
+                    atrValue.textContent = '—';
+                    setValueState(atrValue, 'neutral');
                 }
                 updateAtrStopSeries();
             } catch (e) {
