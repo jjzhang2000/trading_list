@@ -29,8 +29,8 @@ def run_daily_strategy(target_date: Optional[str] = None,
     if is_cancelled and is_cancelled():
         raise TaskCancelled()
 
-    log('开始每日策略计算...')
-    progress(0, 0, '计算每日策略...')
+    log('开始策略计算...')
+    progress(0, 0, '计算策略...')
 
     import daily_strategy
     result = daily_strategy.run_daily_target(
@@ -43,11 +43,11 @@ def run_daily_strategy(target_date: Optional[str] = None,
     if is_cancelled and is_cancelled():
         raise TaskCancelled()
 
-    progress(1, 1, '每日策略计算完成')
+    progress(1, 1, '策略计算完成')
     if result.get('error'):
         log(result['error'])
         raise RuntimeError(result['error'])
     regime = result.get('regime')
-    log(f"每日策略完成！市场{'牛市' if regime == '牛' else '熊市'}, "
+    log(f"策略完成！市场{'牛市' if regime == '牛' else '熊市'}, "
         f"候选 {len(result.get('candidates', []))} 只")
     return result

@@ -331,7 +331,7 @@ class StockFilterGUI:
         self.query_tree = self._make_tree(self.query_tab)
 
         daily_tab = ttk.Frame(self.notebook)
-        self.notebook.add(daily_tab, text='每日策略')
+        self.notebook.add(daily_tab, text='策略')
         self.daily_tree = self._make_daily_tree(daily_tab)
 
     def _setup_score_chart(self, parent):
@@ -557,11 +557,11 @@ class StockFilterGUI:
         self.worker_thread.start()
     
     def _make_daily_tree(self, parent) -> ttk.Treeview:
-        """创建每日策略结果区：顶部状态栏 + 候选列表Treeview（列结构不同于标准表格）"""
+        """创建策略结果区：顶部状态栏 + 候选列表Treeview（列结构不同于标准表格）"""
         container = ttk.Frame(parent)
         container.pack(fill=tk.BOTH, expand=True)
 
-        self.daily_status = tk.Label(container, text='尚未运行每日策略',
+        self.daily_status = tk.Label(container, text='尚未运行策略',
                                      anchor='w', justify=tk.LEFT, fg='#555555')
         self.daily_status.pack(fill=tk.X, padx=6, pady=(6, 2))
 
@@ -593,7 +593,7 @@ class StockFilterGUI:
         return tree
 
     def _populate_daily_tab(self, result):
-        """把 run_daily_target 的结构化结果展示到「每日策略」tab"""
+        """把 run_daily_target 的结构化结果展示到「策略」tab"""
         if result.get('error'):
             self.daily_status.config(text=result['error'])
             self.daily_tree.delete(*self.daily_tree.get_children())
@@ -1035,13 +1035,13 @@ class StockFilterGUI:
                                 f"持仓 {len(result['holding'])} 只, "
                                 f"历史 {len(result['history'])} 只")
 
-                # === 每日策略（第六个 tab）：筛选流程末端调用 ==="
-                self.root.after(0, lambda: self.log_result("=== 每日策略计算开始 ==="))
+                # === 策略（第六个 tab）：筛选流程末端调用 ===
+                self.root.after(0, lambda: self.log_result("=== 策略计算开始 ==="))
                 daily_result = daily_strategy.run_daily_target(None)
                 self.root.after(0, lambda r=daily_result: self._populate_daily_tab(r))
                 self.root.after(0, lambda r=daily_result: self.log_result(
                     r['error'] if r.get('error') else
-                    f"每日策略完成！市场{'牛市' if r['regime'] == '牛' else '熊市'}, "
+                    f"策略完成！市场{'牛市' if r['regime'] == '牛' else '熊市'}, "
                     f"候选 {len(r['candidates'])} 只"))
 
             except Exception as e:

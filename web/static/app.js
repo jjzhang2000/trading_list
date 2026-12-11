@@ -35,7 +35,7 @@ const TABS = [
     { key: 'holding', label: '持仓' },
     { key: 'history', label: '历史' },
     { key: 'query', label: '查询' },
-    { key: 'daily', label: '每日策略' },
+    { key: 'daily', label: '策略' },
     { key: 'trade', label: '交易' },
 ];
 
@@ -51,7 +51,7 @@ const STATUS_TEXT = {
 const JOB_LABEL = {
     screen: '筛选任务',
     'data-update': '数据更新',
-    'daily-strategy': '每日策略',
+    'daily-strategy': '策略',
 };
 
 const state = {
@@ -280,7 +280,7 @@ function renderDaily() {
 
     if (!result) {
         statusEl.className = 'daily-status';
-        statusEl.textContent = '尚未运行每日策略';
+        statusEl.textContent = '尚未运行策略';
         tbody.innerHTML = '';
         return;
     }
@@ -1022,13 +1022,11 @@ function handleJobFinished(job) {
     if (job.status === 'succeeded') {
         if (job.type === 'screen' && job.result) {
             applyScreenResult(job.result);
-            switchTab('stock');
-            // 与桌面端一致：筛选结束后自动执行每日策略
+            // 与桌面端一致：筛选结束后自动执行策略任务；不切换 tab，保持用户当前所在页面
             startJob('daily-strategy');
         } else if (job.type === 'daily-strategy' && job.result) {
             state.daily = job.result;
             renderDaily();
-            switchTab('daily');
         } else if (job.type === 'data-update' && job.result) {
             showFloat({
                 key: 'job',
