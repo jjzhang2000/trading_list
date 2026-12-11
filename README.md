@@ -1,5 +1,7 @@
 # 股票筛选系统
 
+[![Release](https://img.shields.io/github/v/release/jjzhang2000/trading_list?label=version)](https://github.com/jjzhang2000/trading_list/releases)
+
 ## 项目概述
 
 本项目是一个基于技术指标的证券筛选系统，主要用于分析上证A股（60开头）和上证ETF（5开头），通过多维度技术指标筛选出具有多头趋势的证券，并根据趋势强度进行评分排序。桌面 GUI 与 Web 界面均将结果分五个 tab 展示：股票（60开头，扣除持仓）、ETF（5开头，扣除持仓）、持仓（直接计算指标，不筛选）、历史（已平仓股票，扣除持仓）、查询（手动输入代码查看指标值与总分）；两端另有「策略」tab（沪深300择时 + 五指标合力 + 连续牛势 + 乖离过滤），Web 端另有「交易」tab（各账户盈亏统计与交易流水上传）。

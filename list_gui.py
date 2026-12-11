@@ -64,6 +64,7 @@ from matplotlib.dates import WeekdayLocator, MO, DateFormatter
 
 from data import init_db, extract_data, read_data, migrate_trades
 from data.read_data import resolve_trading_date
+from config import VERSION
 from services import screening, trades
 from utils.logger import get_logger
 from utils.window_state import load_window_state, save_window_state
@@ -109,7 +110,7 @@ class StockFilterGUI:
             root: Tkinter根窗口
         """
         self.root = root
-        self.root.title("股票筛选系统")
+        self.root.title(f"股票筛选系统 v{VERSION}")
 
         # 恢复上次保存的窗口位置和尺寸，否则使用默认布局
         saved = load_window_state('gui')

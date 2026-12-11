@@ -16,6 +16,9 @@
 
 import os
 
+# 项目版本号唯一来源：桌面 GUI 标题、Web 应用与接口、README 徽章均以此为准
+VERSION = '0.1.0'
+
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 
 DATA_DIR = os.environ.get('TRADING_DATA_DIR') or os.path.join(PROJECT_ROOT, 'data')

@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import DB_PATH
+from config import DB_PATH, VERSION
 from data.db import connect_db
 from utils.logger import get_logger
 from web.routers.api import router as api_router
@@ -34,7 +34,7 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
 app = FastAPI(
     title='Trading List',
-    version='0.1.0',
+    version=VERSION,
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -42,6 +42,12 @@ app = FastAPI(
 
 app.include_router(api_router)
 app.include_router(jobs_router)
+
+
+@app.get('/api/version')
+def get_version():
+    """返回项目版本号，唯一来源为 config.VERSION。"""
+    return {'version': VERSION}
 
 
 @app.get('/healthz')

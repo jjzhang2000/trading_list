@@ -1358,6 +1358,16 @@ async function refreshCurrentTab() {
 
 /* ---------- 状态栏日期 ---------- */
 
+async function loadVersion() {
+    try {
+        const data = await apiFetch('api/version');
+        const el = $('#status-version');
+        if (el) el.textContent = data.version || '--';
+    } catch (err) {
+        appendLog(`版本号获取失败: ${err.message}`);
+    }
+}
+
 async function loadDates() {
     try {
         const data = await apiFetch('api/status/dates');
@@ -1394,6 +1404,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderDaily();
     refreshTradeStats();
     loadDates();
+    loadVersion();
     setInterval(loadDates, 60000);
     loadStartupHoldings()
         .then(restoreLastJobs)
