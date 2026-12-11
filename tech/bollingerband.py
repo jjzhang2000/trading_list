@@ -19,6 +19,9 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 BB_COLUMN = 'bollingerbands'
+# 开口率筛选阈值（百分比）。CLI 的 --bandwidth 默认值、筛选管线与 K 线浮层分档共用此常量，
+# 保证「筛选判定」和「浮层显示」口径一致。
+DEFAULT_BANDWIDTH_THRESHOLD = 10.0
 
 
 def calculate_bollinger_band(df: pd.DataFrame, period: int = 20, std_dev: float = 2.0) -> pd.DataFrame:
@@ -123,7 +126,8 @@ def get_bb_value(stock_code: str, date: str) -> Optional[int]:
     return _cache_bb_value(stock_code, date, bb_df.iloc[-1]['bandwidth'])
 
 
-def filter_stocks_by_bandwidth(date: str, stock_codes: List[str], threshold: float,
+def filter_stocks_by_bandwidth(date: str, stock_codes: List[str],
+                               threshold: float = DEFAULT_BANDWIDTH_THRESHOLD,
                                period: int = 20, std_dev: float = 2.0) -> pd.DataFrame:
     """
     筛选指定日期布林带开口率超过阈值的股票
@@ -133,7 +137,7 @@ def filter_stocks_by_bandwidth(date: str, stock_codes: List[str], threshold: flo
     Args:
         date: 日期（YYYY-MM-DD格式）
         stock_codes: 股票代码列表
-        threshold: 开口率阈值（百分比）
+        threshold: 开口率阈值（百分比），默认 DEFAULT_BANDWIDTH_THRESHOLD（10.0）
         period: EMA周期，默认为20
         std_dev: 标准差倍数，默认为2.0
 

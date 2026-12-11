@@ -14,13 +14,11 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from data.read_data import get_stock_name, get_indicator
+from data.read_data import get_stock_name, get_indicator, INDICATOR_COLUMNS
 from utils.errors import TaskCancelled
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-INDICATOR_COLUMNS = ['supertrend', 'vegas', 'bollingerbands', 'openclosecross', 'volumeprofile']
 
 
 def get_stock_score(stock_code: str, date: str) -> Optional[Dict]:
@@ -40,22 +38,15 @@ def get_stock_score(stock_code: str, date: str) -> Optional[Dict]:
         return None
 
     values = {}
-    total = 0
     for col in INDICATOR_COLUMNS:
         v = get_indicator(stock_code, date, col)
-        v = v if v is not None else 0
-        values[col] = v
-        total += v
+        values[col] = v if v is not None else 0
 
     return {
         'stock_code': stock_code,
         'stock_name': name,
-        'supertrend': values['supertrend'],
-        'vegas': values['vegas'],
-        'bollingerbands': values['bollingerbands'],
-        'openclosecross': values['openclosecross'],
-        'volumeprofile': values['volumeprofile'],
-        'strength_score': total,
+        **values,
+        'strength_score': sum(values.values()),
     }
 
 

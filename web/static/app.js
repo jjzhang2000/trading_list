@@ -7,6 +7,20 @@ const API_BASE = new URL('.', location.href).pathname;
 /* 与 CSS 变量 --font-ui 同源：ECharts 画布文字需显式传入字体栈 */
 const UI_FONT = getComputedStyle(document.body).fontFamily;
 
+/* ECharts 画在 canvas 上，无法继承 CSS 变量；取值与 style.css 的深色主题保持一致，改色需同步两处 */
+const CHART_COLORS = {
+    accent: '#9cdcfe',
+    text: '#d4d4d4',
+    muted: '#a0a0a0',
+    faint: '#8a8a8a',
+    panel: '#252526',
+    border: '#3c3c3c',
+    split: '#2d2d2d',
+    axisPointer: '#555555',
+    markLine: '#666666',
+    loadingMask: 'rgba(30, 30, 30, 0.75)',
+};
+
 const STANDARD_COLUMNS = [
     { key: 'code', label: '代码', align: 'center', width: '12%' },
     { key: 'name', label: '股票', align: 'left', width: '18%' },
@@ -58,7 +72,6 @@ const state = {
     items: { stock: [], etf: [], holding: [], history: [], query: [] },
     daily: null,
     tradeAccounts: 0,
-    screenDate: null,
     activeTab: 'stock',
     selected: null,
     job: { id: null, active: false, timer: null, failures: 0, title: '', percent: 0 },
@@ -374,7 +387,7 @@ function renderEmptyChart(text) {
             text,
             left: 'center',
             top: 'middle',
-            textStyle: { color: '#8a8a8a', fontSize: 12, fontWeight: 'normal', fontFamily: UI_FONT },
+            textStyle: { color: CHART_COLORS.faint, fontSize: 12, fontWeight: 'normal', fontFamily: UI_FONT },
         },
     });
 }
@@ -402,9 +415,9 @@ function showScoreHistory(item) {
 
     const loading = {
         text: '加载中...',
-        color: '#9cdcfe',
-        textColor: '#d4d4d4',
-        maskColor: 'rgba(30, 30, 30, 0.75)',
+        color: CHART_COLORS.accent,
+        textColor: CHART_COLORS.text,
+        maskColor: CHART_COLORS.loadingMask,
         fontFamily: UI_FONT,
     };
     chart.showLoading(loading);
@@ -433,43 +446,43 @@ function showScoreHistory(item) {
                 grid: { left: 8, right: 16, top: 26, bottom: 8, containLabel: true },
                 tooltip: {
                     trigger: 'axis',
-                    backgroundColor: '#252526',
-                    borderColor: '#3c3c3c',
-                    textStyle: { color: '#d4d4d4', fontSize: 12, fontFamily: UI_FONT },
-                    axisPointer: { lineStyle: { color: '#555555' } },
+                    backgroundColor: CHART_COLORS.panel,
+                    borderColor: CHART_COLORS.border,
+                    textStyle: { color: CHART_COLORS.text, fontSize: 12, fontFamily: UI_FONT },
+                    axisPointer: { lineStyle: { color: CHART_COLORS.axisPointer } },
                 },
                 xAxis: {
                     type: 'category',
                     data: points.map((p) => p.date.slice(5)),
                     axisLabel: {
-                        color: '#a0a0a0',
+                        color: CHART_COLORS.muted,
                         fontSize: 10,
                         rotate: 30,
                         margin: 8,
                         hideOverlap: true,
                     },
-                    axisLine: { lineStyle: { color: '#3c3c3c' } },
-                    axisTick: { lineStyle: { color: '#3c3c3c' } },
+                    axisLine: { lineStyle: { color: CHART_COLORS.border } },
+                    axisTick: { lineStyle: { color: CHART_COLORS.border } },
                 },
                 yAxis: {
                     type: 'value',
-                    axisLabel: { color: '#a0a0a0', fontSize: 11 },
-                    axisLine: { show: true, lineStyle: { color: '#3c3c3c' } },
-                    axisTick: { show: true, lineStyle: { color: '#3c3c3c' } },
-                    splitLine: { lineStyle: { color: '#2d2d2d' } },
+                    axisLabel: { color: CHART_COLORS.muted, fontSize: 11 },
+                    axisLine: { show: true, lineStyle: { color: CHART_COLORS.border } },
+                    axisTick: { show: true, lineStyle: { color: CHART_COLORS.border } },
+                    splitLine: { lineStyle: { color: CHART_COLORS.split } },
                 },
                 series: [{
                     type: 'line',
                     data: points.map((p) => p.total),
                     showSymbol: true,
                     symbolSize: 3,
-                    lineStyle: { width: 1.5, color: '#9cdcfe' },
-                    itemStyle: { color: '#9cdcfe' },
+                    lineStyle: { width: 1.5, color: CHART_COLORS.accent },
+                    itemStyle: { color: CHART_COLORS.accent },
                     markLine: {
                         silent: true,
                         symbol: 'none',
                         label: { show: false },
-                        data: [{ yAxis: 0, lineStyle: { color: '#666666', type: 'dashed' } }],
+                        data: [{ yAxis: 0, lineStyle: { color: CHART_COLORS.markLine, type: 'dashed' } }],
                     },
                 }],
             });
@@ -1100,7 +1113,6 @@ function applyScreenResult(result) {
     state.items.etf = result.etf || [];
     state.items.holding = result.holding || [];
     state.items.history = result.history || [];
-    state.screenDate = result.date || null;
     ['stock', 'etf', 'holding', 'history'].forEach(renderStandardTab);
 }
 

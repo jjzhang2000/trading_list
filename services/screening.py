@@ -141,11 +141,44 @@ def get_score_history(stock_code: str, days: int = 30) -> List[dict]:
     return result
 
 
+def _codes_of(df) -> List[str]:
+    """取筛选结果 DataFrame 中的股票代码列；空结果返回空列表。"""
+    return df['stock_code'].tolist() if not df.empty else []
+
+
+def filter_by_supertrend(date: str, codes: List[str]) -> List[str]:
+    """按 SuperTrend 多头（收盘价高于 SuperTrend 线）过滤。"""
+    return _codes_of(supertrend.filter_bullish_stocks(date, stock_codes=codes))
+
+
+def filter_by_vegas(date: str, codes: List[str]) -> List[str]:
+    """按 Vegas 多头排列且连续多头天数达标过滤。"""
+    return _codes_of(vegas.filter_bullish_stocks(date, codes))
+
+
+def filter_by_bollingerband(date: str, codes: List[str],
+                            threshold: float = bollingerband.DEFAULT_BANDWIDTH_THRESHOLD) -> List[str]:
+    """按布林带开口率阈值过滤。"""
+    return _codes_of(bollingerband.filter_stocks_by_bandwidth(date, codes, threshold=threshold))
+
+
+def filter_by_occross(date: str, codes: List[str]) -> List[str]:
+    """按 OCC 多头过滤。"""
+    return _codes_of(occross.filter_bullish_stocks(date, codes))
+
+
+def filter_by_vp_slope(date: str, codes: List[str]) -> List[str]:
+    """按 VP 长期斜率 slope_long > 0 过滤。"""
+    return _codes_of(vp_slope.filter_stocks_by_slope(date, codes))
+
+
 def run_filter_pipeline(codes: list, active_filters: list, date: str,
                         label: str, progress_cb: ProgressCallback = None,
                         is_cancelled: CancelCheck = None) -> list:
     """
     对一组代码依次执行所有启用的筛选器，返回通过筛选的代码列表。
+
+    每步的判定实现都来自 filter_by_* 单一来源，CLI 也复用同一批函数。
 
     Args:
         codes: 待筛选的代码列表
@@ -156,51 +189,23 @@ def run_filter_pipeline(codes: list, active_filters: list, date: str,
     Returns:
         通过所有筛选器的代码列表
     """
-    if not codes:
-        return []
+    steps = [
+        ('supertrend', 'SuperTrend筛选', filter_by_supertrend),
+        ('vegas', 'Vegas通道筛选', filter_by_vegas),
+        ('bollingerband', '布林带筛选', filter_by_bollingerband),
+        ('occross', 'OCC指标筛选', filter_by_occross),
+        ('vp_slope', 'VP Slope筛选', filter_by_vp_slope),
+    ]
 
-    _check_cancel(is_cancelled)
-    if 'supertrend' in active_filters:
-        _emit(progress_cb, f"[{label}] SuperTrend筛选 - 输入: {len(codes)}")
-        df = supertrend.filter_bullish_stocks(date, stock_codes=codes)
-        codes = df['stock_code'].tolist() if not df.empty else []
-        _emit(progress_cb, f"[{label}] SuperTrend筛选 - 输出: {len(codes)}")
+    for name, title, func in steps:
+        if name not in active_filters or not codes:
+            continue
+        _check_cancel(is_cancelled)
+        _emit(progress_cb, f"[{label}] {title} - 输入: {len(codes)}")
+        codes = func(date, codes)
+        _emit(progress_cb, f"[{label}] {title} - 输出: {len(codes)}")
         if not codes:
             return []
-
-    _check_cancel(is_cancelled)
-    if 'vegas' in active_filters and codes:
-        _emit(progress_cb, f"[{label}] Vegas通道筛选 - 输入: {len(codes)}")
-        df = vegas.filter_bullish_stocks(date, codes)
-        codes = df['stock_code'].tolist() if not df.empty else []
-        _emit(progress_cb, f"[{label}] Vegas通道筛选 - 输出: {len(codes)}")
-        if not codes:
-            return []
-
-    _check_cancel(is_cancelled)
-    if 'bollingerband' in active_filters and codes:
-        _emit(progress_cb, f"[{label}] 布林带筛选 - 输入: {len(codes)}")
-        df = bollingerband.filter_stocks_by_bandwidth(date, codes, threshold=10.0)
-        codes = df['stock_code'].tolist() if not df.empty else []
-        _emit(progress_cb, f"[{label}] 布林带筛选 - 输出: {len(codes)}")
-        if not codes:
-            return []
-
-    _check_cancel(is_cancelled)
-    if 'occross' in active_filters and codes:
-        _emit(progress_cb, f"[{label}] OCC指标筛选 - 输入: {len(codes)}")
-        df = occross.filter_bullish_stocks(date, codes)
-        codes = df['stock_code'].tolist() if not df.empty else []
-        _emit(progress_cb, f"[{label}] OCC指标筛选 - 输出: {len(codes)}")
-        if not codes:
-            return []
-
-    _check_cancel(is_cancelled)
-    if 'vp_slope' in active_filters and codes:
-        _emit(progress_cb, f"[{label}] VP Slope筛选 - 输入: {len(codes)}")
-        df = vp_slope.filter_stocks_by_slope(date, codes)
-        codes = df['stock_code'].tolist() if not df.empty else []
-        _emit(progress_cb, f"[{label}] VP Slope筛选 - 输出: {len(codes)}")
 
     return codes
 

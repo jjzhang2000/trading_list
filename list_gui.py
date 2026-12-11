@@ -20,13 +20,14 @@
     │ ☑ SuperTrend  ☑ Vegas通道  ☑ 布林带  ☑ OCC  ☑ VP Slope  [开始筛选]│
     ├─────────────────────────────────────────────────────────────────┤
     │ ┌─────────────────────────────────────────────────────────────┐│
-    │ │ [股票] [ETF] [持仓] [历史] [查询]  ← Notebook 五个tab     ││
+    │ │ [股票] [ETF] [持仓] [历史] [查询] [策略]  ← Notebook 六个tab ││
     │ │                                                             ││
     │ │ 股票tab：60开头股票（扣除持仓）的筛选结果                    ││
     │ │ ETF tab ：5开头ETF（扣除持仓）的筛选结果                     ││
     │ │ 持仓tab ：数据库交易流水中净持仓>0股票的指标计算结果         ││
     │ │ 历史tab ：已平仓股票的指标计算结果                          ││
     │ │ 查询tab ：手动输入代码查看指标值与总分                      ││
+    │ │ 策略tab ：沪深300择时 + 五指标合力 + 连续牛势 + 乖离过滤     ││
     │ └─────────────────────────────────────────────────────────────┘│
     └─────────────────────────────────────────────────────────────────┘
 
@@ -62,8 +63,8 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.dates import WeekdayLocator, MO, DateFormatter
 
 from data import init_db, extract_data, read_data, migrate_trades
-from data.read_data import get_latest_trading_dates, resolve_trading_date
-from services import screening
+from data.read_data import resolve_trading_date
+from services import screening, trades
 from utils.logger import get_logger
 from utils.window_state import load_window_state, save_window_state
 from kline_window import KLineWindow
@@ -250,7 +251,7 @@ class StockFilterGUI:
         包含：
         - 第一行：5个筛选器复选框
         - 第二行：开始筛选按钮
-        - 第三行：Notebook四个tab（股票、ETF、持仓、历史）
+        - 第三行：Notebook六个tab（股票、ETF、持仓、历史、查询、策略）
         """
         middle_frame = ttk.LabelFrame(self.root, text="筛选器", padding=10)
         middle_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
@@ -451,9 +452,7 @@ class StockFilterGUI:
         已完成交易的盈亏之和，以及当前持仓的估值与浮盈，显示在交易组右侧表格中。
         """
         try:
-            cash_stats = migrate_trades.get_bank_cash_stats()
-            pnl_stats = migrate_trades.get_trade_pnl_stats()
-            valuation_stats = migrate_trades.get_holding_valuation_stats()
+            accounts = trades.get_trade_stats()['accounts']
         except Exception as e:
             error_msg = str(e)
             logger.error(f"交易盈亏统计失败: {error_msg}")
@@ -464,19 +463,16 @@ class StockFilterGUI:
         for widget in self.trade_stats_rows.winfo_children():
             widget.destroy()
 
-        for row_idx, row in enumerate(cash_stats):
-            account = row['account']
-            pnl = pnl_stats.get(account, 0.0)
-            val = valuation_stats.get(account, {})
-            market_value = val.get('market_value', 0.0)
-            floating_pnl = val.get('floating_pnl', 0.0)
+        for row_idx, row in enumerate(accounts):
+            pnl = row['realized_pnl']
+            floating_pnl = row['floating_pnl']
             cells = [
-                account,
+                row['account'],
                 f"{row['transfer_in']:,.2f}",
                 f"{row['transfer_out']:,.2f}",
                 f"{row['net_invest']:,.2f}",
                 f"{pnl:,.2f}",
-                f"{market_value:,.2f}",
+                f"{row['market_value']:,.2f}",
                 f"{floating_pnl:,.2f}",
             ]
             for col_idx, value in enumerate(cells):
@@ -488,7 +484,7 @@ class StockFilterGUI:
                          anchor=self.trade_stats_columns[col_idx][2],
                          fg=fg).grid(row=row_idx, column=col_idx, padx=1, pady=1)
 
-        self.log_result(f"交易盈亏统计完成，共 {len(cash_stats)} 个账户")
+        self.log_result(f"交易盈亏统计完成，共 {len(accounts)} 个账户")
     
     def on_extract_data(self):
         """
@@ -722,7 +718,7 @@ class StockFilterGUI:
         Treeview 选中事件处理：单击股票统一触发两项展示
 
         - 下方图表框显示该股票近30个交易日的指标总分变化曲线
-        - K线图窗口显示该股票的各项技术曲线（K线、Vegas、布林带、AMA、VP Slope）
+        - K线图窗口显示该股票的各项技术曲线（K线、Vegas、布林带、AMA，持仓股另有 ATR×3 止损线）
         """
         tree = event.widget
         selection = tree.selection()
@@ -769,17 +765,11 @@ class StockFilterGUI:
 
         def run():
             try:
-                # 取最近30个交易日（降序），反转为升序
-                dates = get_latest_trading_dates(stock_code, 30)
-                dates = dates[::-1]
-
-                points = []
-                for d in dates:
-                    if self._score_token != token:
-                        return
-                    total = screening.compute_total_for_date(stock_code, d)
-                    points.append((d, total))
-
+                # 与 Web 端共用同一取数口径（批量读缓存，缺值再逐日补算）
+                points = [(p['date'], p['total'])
+                          for p in screening.get_score_history(stock_code, 30)]
+                if self._score_token != token:
+                    return
                 self.root.after(0, lambda: self._draw_score_chart(stock_code, stock_name, points, token))
             except Exception as e:
                 logger.warning(f"计算 {stock_code} 指标总分历史失败: {e}")
@@ -984,16 +974,17 @@ class StockFilterGUI:
         """
         开始筛选按钮回调
 
-        将股票（60开头）和ETF（5开头）分别筛选（包含持仓），持仓股票单独计算指标，
-        已平仓股票（扣除持仓）单独计算指标。
+        将股票（60开头）和ETF（5开头）分别筛选（均扣除持仓），持仓股票单独计算指标，
+        已平仓股票（扣除持仓）单独计算指标，最后追加策略计算。
 
         筛选流程：
             1. 加载数据（如未加载则从数据库读取）
-            2. 按代码前缀分为股票（60开头）和ETF（5开头）
-            3. 对股票和ETF分别执行筛选流水线（包含持仓股票）
+            2. 按代码前缀分为股票（60开头）和ETF（5开头），均扣除持仓
+            3. 对股票和ETF分别执行筛选流水线
             4. 对所有持仓股票直接计算指标（不筛选）
             5. 对所有已平仓股票（扣除持仓）直接计算指标（不筛选）
-            6. 结果分别填充到四个tab
+            6. 结果分别填充到股票/ETF/持仓/历史四个tab
+            7. 在筛选线程内继续跑策略，结果填入「策略」tab
         """
         if self.is_running:
             return

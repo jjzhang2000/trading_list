@@ -1,17 +1,8 @@
 :root {
     --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-    --bg: #eef1f5;
-    --panel: #fafbfd;
     --field: #ffffff;
-    --border: #e4e9f1;
-    --border-light: #edf0f5;
     --text: #111827;
-    --muted: #6b7280;
-    --up: #16a34a;
-    --down: #dc2626;
     --select: #2563eb;
-    --hover: #f2f6fc;
-    --card-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px rgba(16, 24, 40, 0.06);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -123,21 +114,6 @@ input[type="checkbox"] {
     height: 100%;
     border: 0;
     background: #1e1e1e;
-}
-
-.group {
-    margin-top: 0;
-}
-
-.button-column {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    flex-shrink: 0;
-}
-
-.button-column button {
-    width: 112px;
 }
 
 /* ---------- 左下小浮层 ---------- */
@@ -534,13 +510,6 @@ input[type="checkbox"] {
 .data-table tbody tr.row-stop-loss { font-weight: 700; }
 
 .data-table td.total { font-weight: 600; }
-
-.data-table .empty-row td {
-    height: auto;
-    padding: 22px 8px;
-    text-align: center;
-    color: #8a8a8a;
-}
 
 .daily-status {
     padding: 4px 10px;

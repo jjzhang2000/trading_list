@@ -29,12 +29,30 @@ from backtest_five_indicator import compute_signals
 from backtest_regime import load_benchmark
 from data.db import connect_db
 from tech.atr import get_atr
+from tech.atr_stop import ATR_MULT
 from utils.errors import TaskCancelled
 
 BENCH_CODE = '000300'
 N_MIN = 10
-ATR_MULT = 3.0
 BIAS_MAX = 0.03
+
+
+def _empty_result(target, date_min, date_max, error, total_stocks):
+    """数据缺失时返回的空结果（字段与正常返回一致，供 GUI/Web 直接展示错误）。"""
+    return {
+        'target': target,
+        'date_min': date_min,
+        'date_max': date_max,
+        'regime': '?',
+        'bench_close': None,
+        'bench_ma': None,
+        'error': error,
+        'total_stocks': total_stocks,
+        'total_valid': 0,
+        'five_ok': 0,
+        'streak_ok': 0,
+        'candidates': [],
+    }
 
 
 def market_regime(bench, target_date):
@@ -164,37 +182,15 @@ def run_daily_target(target_date=None, log=None, progress=None,
         target = target_date or date_max
 
         if not date_max:
-            return {
-                'target': target,
-                'date_min': None,
-                'date_max': None,
-                'regime': '?',
-                'bench_close': None,
-                'bench_ma': None,
-                'error': '数据库中没有 60 开头的股票日线数据，请先运行「提取股票数据」',
-                'total_stocks': 0,
-                'total_valid': 0,
-                'five_ok': 0,
-                'streak_ok': 0,
-                'candidates': [],
-            }
+            return _empty_result(
+                target, None, None,
+                '数据库中没有 60 开头的股票日线数据，请先运行「提取股票数据」', 0)
 
         # 基准指数（000300）尚未入库时给出明确提示，避免后续对空 DataFrame 取 [-1] 崩溃
         if bench is None or bench.empty:
-            return {
-                'target': target,
-                'date_min': date_min,
-                'date_max': date_max,
-                'regime': '?',
-                'bench_close': None,
-                'bench_ma': None,
-                'error': '数据库无 000300（沪深300指数）数据，请先运行「提取股票数据」',
-                'total_stocks': total_stocks,
-                'total_valid': 0,
-                'five_ok': 0,
-                'streak_ok': 0,
-                'candidates': [],
-            }
+            return _empty_result(
+                target, date_min, date_max,
+                '数据库无 000300（沪深300指数）数据，请先运行「提取股票数据」', total_stocks)
 
         regime, bench_close, bench_ma = market_regime(bench, target)
 

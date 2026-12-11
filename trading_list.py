@@ -46,7 +46,7 @@ from typing import List, Optional
 from utils.logger import get_logger, get_log_dir
 from data.read_data import get_all_stock_codes, get_stock_name, resolve_trading_date
 from services import screening
-from tech import supertrend, vegas, bollingerband, occross, vp_slope, trend_score
+from tech import bollingerband, trend_score
 
 logger = get_logger(__name__)
 
@@ -63,10 +63,9 @@ def update_stock_data(proxy: Optional[str] = None):
 
 
 def filter_by_supertrend(date: str, stock_codes: List[str]) -> List[str]:
-    """SuperTrend筛选"""
+    """SuperTrend筛选（判定实现见 services/screening.filter_by_supertrend）"""
     logger.info(f"[1/5] SuperTrend筛选 - 输入: {len(stock_codes)} 只股票")
-    df = supertrend.filter_bullish_stocks(date, stock_codes=stock_codes)
-    result = df['stock_code'].tolist() if not df.empty else []
+    result = screening.filter_by_supertrend(date, stock_codes)
     logger.info(f"      SuperTrend筛选 - 输出: {len(result)} 只股票 (多头趋势)")
     return result
 
@@ -74,17 +73,16 @@ def filter_by_supertrend(date: str, stock_codes: List[str]) -> List[str]:
 def filter_by_vegas(date: str, stock_codes: List[str]) -> List[str]:
     """Vegas通道筛选"""
     logger.info(f"[2/5] Vegas通道筛选 - 输入: {len(stock_codes)} 只股票")
-    df = vegas.filter_bullish_stocks(date, stock_codes)
-    result = df['stock_code'].tolist() if not df.empty else []
+    result = screening.filter_by_vegas(date, stock_codes)
     logger.info(f"      Vegas通道筛选 - 输出: {len(result)} 只股票 (多头排列)")
     return result
 
 
-def filter_by_bollingerband(date: str, stock_codes: List[str], threshold: float = 10.0) -> List[str]:
+def filter_by_bollingerband(date: str, stock_codes: List[str],
+                            threshold: float = bollingerband.DEFAULT_BANDWIDTH_THRESHOLD) -> List[str]:
     """布林带筛选"""
     logger.info(f"[3/5] 布林带筛选 - 输入: {len(stock_codes)} 只股票 (开口率阈值: {threshold}%)")
-    df = bollingerband.filter_stocks_by_bandwidth(date, stock_codes, threshold=threshold)
-    result = df['stock_code'].tolist() if not df.empty else []
+    result = screening.filter_by_bollingerband(date, stock_codes, threshold)
     logger.info(f"      布林带筛选 - 输出: {len(result)} 只股票 (开口率>{threshold}%)")
     return result
 
@@ -92,8 +90,7 @@ def filter_by_bollingerband(date: str, stock_codes: List[str], threshold: float 
 def filter_by_occross(date: str, stock_codes: List[str]) -> List[str]:
     """OCC指标筛选"""
     logger.info(f"[4/5] OCC指标筛选 - 输入: {len(stock_codes)} 只股票")
-    df = occross.filter_bullish_stocks(date, stock_codes)
-    result = df['stock_code'].tolist() if not df.empty else []
+    result = screening.filter_by_occross(date, stock_codes)
     logger.info(f"      OCC指标筛选 - 输出: {len(result)} 只股票 (多头趋势)")
     return result
 
@@ -101,8 +98,7 @@ def filter_by_occross(date: str, stock_codes: List[str]) -> List[str]:
 def filter_by_vp_slope(date: str, stock_codes: List[str]) -> List[str]:
     """VP Slope筛选"""
     logger.info(f"[5/5] VP Slope筛选 - 输入: {len(stock_codes)} 只股票")
-    df = vp_slope.filter_stocks_by_slope(date, stock_codes)
-    result = df['stock_code'].tolist() if not df.empty else []
+    result = screening.filter_by_vp_slope(date, stock_codes)
     logger.info(f"      VP Slope筛选 - 输出: {len(result)} 只股票 (斜率>0)")
     return result
 
@@ -132,7 +128,8 @@ def save_to_csv(df, date: str) -> str:
     return filepath
 
 
-def run_filter(date: str, bandwidth_threshold: float = 10.0, proxy: Optional[str] = None, skip_update: bool = True) -> List[str]:
+def run_filter(date: str, bandwidth_threshold: float = bollingerband.DEFAULT_BANDWIDTH_THRESHOLD,
+               proxy: Optional[str] = None, skip_update: bool = True) -> List[str]:
     """执行完整的股票筛选流程"""
     logger.info("=" * 70)
     logger.info(f"股票筛选主程序 - 筛选日期: {date}")
@@ -221,8 +218,9 @@ def main():
     parser = argparse.ArgumentParser(description='股票筛选主程序')
     parser.add_argument('-d', '--date', type=str, default=None,
                         help='筛选日期 (YYYY-MM-DD格式，默认使用数据库最新交易日)')
-    parser.add_argument('-b', '--bandwidth', type=float, default=10.0,
-                        help='布林带开口率阈值 (默认: 10.0)')
+    parser.add_argument('-b', '--bandwidth', type=float,
+                        default=bollingerband.DEFAULT_BANDWIDTH_THRESHOLD,
+                        help=f'布林带开口率阈值 (默认: {bollingerband.DEFAULT_BANDWIDTH_THRESHOLD})')
     parser.add_argument('-p', '--proxy', type=str, default=None,
                         help='代理服务器地址，例如: http://127.0.0.1:7890')
     parser.add_argument('--update', action='store_true',

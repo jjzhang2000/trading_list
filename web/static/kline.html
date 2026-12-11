@@ -4,14 +4,35 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>K线图</title>
+    <!-- 唯一数据源：桌面端（pywebview）由 kline_window.py 读取本文件，替换此 script 为内联的同版本库 -->
     <script src="vendor/lightweight-charts.standalone.production.js"></script>
     <style>
-        :root { --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif; }
+        /*
+         * 字体栈与主页面 style.css 的 --font-ui 保持一致；图表画布的字体也从 body 继承。
+         * 颜色同时供 CSS 与图表（JS 读取这些变量）使用，避免同一颜色在样式和脚本里各写一份。
+         */
+        :root {
+            --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+            --kline-bg: #1e1e1e;
+            --kline-text: #d4d4d4;
+            --kline-text-strong: #e0e0e0;
+            --kline-muted: #a0a0a0;
+            --kline-up: #6ccb5f;
+            --kline-down: #f76363;
+            --kline-mid: #e0a03c;
+            --kline-volume-up: rgba(108, 203, 95, 0.3);
+            --kline-volume-down: rgba(247, 99, 99, 0.3);
+            --kline-grid: rgba(192, 192, 192, 0.1);
+            --kline-axis: rgba(192, 192, 192, 0.3);
+            --kline-overlay-bg: rgba(37, 37, 38, 0.6);
+            --kline-overlay-border: rgba(85, 85, 85, 0.45);
+            --kline-overlay-text-bg: rgba(24, 24, 24, 0.75);
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: var(--font-ui);
-            background: #1e1e1e;
-            color: #d4d4d4;
+            background: var(--kline-bg);
+            color: var(--kline-text);
             display: flex;
             flex-direction: column;
             height: 100vh;
@@ -41,7 +62,8 @@
         #header-title {
             line-height: 27px;
         }
-        .vegas-toggle {
+        /* 指标浮层里的开关行（Vegas / 布林带 / Adaptive MA / ATR / VP Slope 共用） */
+        .kline-toggle {
             font-size: inherit;
             font-weight: normal;
             line-height: 16px;
@@ -50,38 +72,72 @@
             gap: 4px;
             cursor: pointer;
             user-select: none;
-            color: #a0a0a0;
+            color: var(--kline-muted);
             white-space: nowrap;
         }
-        .vegas-toggle input {
+        .kline-toggle input {
             cursor: pointer;
         }
-        .indicator-panel {
+        .kline-toggle.disabled {
+            cursor: default;
+        }
+        .kline-toggle.disabled input {
+            cursor: default;
+        }
+        /* 两个浮层（行情 info-bar、指标 indicator-panel）的公共底板，仅定位与尺寸各自声明 */
+        .kline-overlay {
             position: absolute;
             top: 8px;
-            left: 176px;
             display: grid;
             grid-template-columns: auto 1fr;
-            align-items: center;
             column-gap: 6px;
-            width: 210px;
-            height: 135px;
             box-sizing: border-box;
             padding: 7px 12px;
-            background: rgba(37, 37, 38, 0.6);
-            border: 1px solid rgba(85, 85, 85, 0.45);
+            background: var(--kline-overlay-bg);
+            border: 1px solid var(--kline-overlay-border);
             border-radius: 4px;
             box-shadow: none;
             backdrop-filter: blur(2px);
             -webkit-backdrop-filter: blur(2px);
-            color: #d4d4d4;
             font-size: 11px;
             line-height: 16px;
             z-index: 1000;
+            /* 半透明浮层：文字加 1px 暗色阴影，保证压在 K 线上仍清晰 */
+            text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
+        }
+        /* 底板更透后，仅给文字块（标签/数值/开关行）加一层暗底，保证压红/绿柱时仍达 WCAG AA */
+        .kline-overlay .label,
+        .kline-overlay .value,
+        .kline-overlay .kline-toggle,
+        .kline-overlay .indicator-value {
+            background: var(--kline-overlay-text-bg);
+            border-radius: 2px;
+        }
+        .info-bar {
+            left: 8px;
+            width: 160px;
+            font-variant-numeric: tabular-nums;
+            pointer-events: none;
+        }
+        .info-bar:empty { display: none; }
+        .indicator-panel {
+            left: 176px;
+            width: 210px;
+            height: 135px;
+            align-items: center;
+            color: var(--kline-text);
             pointer-events: auto;
         }
+        .kline-overlay .title {
+            grid-column: 1 / -1;
+            color: var(--kline-text-strong);
+            font-weight: 600;
+            padding-bottom: 3px;
+            margin-bottom: 3px;
+            border-bottom: 1px solid #3c3c3c;
+        }
         .indicator-value {
-            color: #d4d4d4;
+            color: var(--kline-text);
             text-align: right;
             white-space: nowrap;
             font-variant-numeric: tabular-nums;
@@ -91,71 +147,20 @@
             grid-column: 1 / -1;
             height: 16px;
         }
-        /* 半透明浮层：文字加 1px 暗色阴影，保证压在 K 线上仍清晰 */
-        .info-bar,
-        .indicator-panel {
-            text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
-        }
-        /* 底板更透后，仅给文字块（标签/数值/开关行）加一层暗底，保证压红/绿柱时仍达 WCAG AA */
-        .info-bar .label,
-        .info-bar .value,
-        .indicator-panel .vegas-toggle,
-        .indicator-panel .indicator-value {
-            background: rgba(24, 24, 24, 0.75);
-            border-radius: 2px;
-        }
-        .vegas-toggle.disabled {
-            cursor: default;
-        }
-        .vegas-toggle.disabled input {
-            cursor: default;
-        }
         #chart-container {
             flex: 1;
             position: relative;
             overflow: hidden;
         }
-        .info-bar {
-            position: absolute;
-            top: 8px;
-            left: 8px;
-            display: grid;
-            grid-template-columns: auto 1fr;
-            column-gap: 6px;
-            width: 160px;
-            box-sizing: border-box;
-            padding: 7px 12px;
-            background: rgba(37, 37, 38, 0.6);
-            border: 1px solid rgba(85, 85, 85, 0.45);
-            border-radius: 4px;
-            box-shadow: none;
-            backdrop-filter: blur(2px);
-            -webkit-backdrop-filter: blur(2px);
-            font-size: 11px;
-            line-height: 16px;
-            font-variant-numeric: tabular-nums;
-            z-index: 1000;
-            pointer-events: none;
-        }
-        .info-bar:empty { display: none; }
-        .info-bar .title,
-        .indicator-panel .title {
-            grid-column: 1 / -1;
-            color: #e0e0e0;
-            font-weight: 600;
-            padding-bottom: 3px;
-            margin-bottom: 3px;
-            border-bottom: 1px solid #3c3c3c;
-        }
-        .info-bar .label { color: #a0a0a0; white-space: nowrap; }
-        .info-bar .value { color: #d4d4d4; text-align: right; white-space: nowrap; justify-self: end; }
-        .info-bar .value.up { color: #6ccb5f; }
-        .info-bar .value.down { color: #f76363; }
-        .info-bar .value.neutral { color: #d4d4d4; }
-        .up { color: #6ccb5f; }
-        .down { color: #f76363; }
-        .neutral { color: #d4d4d4; }
-        .mid { color: #e0a03c; }
+        .info-bar .label { color: var(--kline-muted); white-space: nowrap; }
+        .info-bar .value { color: var(--kline-text); text-align: right; white-space: nowrap; justify-self: end; }
+        .info-bar .value.up { color: var(--kline-up); }
+        .info-bar .value.down { color: var(--kline-down); }
+        .info-bar .value.neutral { color: var(--kline-text); }
+        .up { color: var(--kline-up); }
+        .down { color: var(--kline-down); }
+        .neutral { color: var(--kline-text); }
+        .mid { color: var(--kline-mid); }
     </style>
 </head>
 <body>
@@ -163,39 +168,95 @@
         <span id="header-title">K线图</span>
     </div>
     <div id="chart-container">
-        <div class="info-bar" id="info-bar"></div>
-        <div class="indicator-panel" id="indicator-panel">
+        <div class="kline-overlay info-bar" id="info-bar"></div>
+        <div class="kline-overlay indicator-panel" id="indicator-panel">
             <div class="title" id="indicator-title">指标</div>
-            <label class="vegas-toggle">
+            <label class="kline-toggle">
                 <input type="checkbox" id="vegas-checkbox"> Vegas
             </label>
             <span id="vegas-trend" class="indicator-value"></span>
-            <label class="vegas-toggle">
+            <label class="kline-toggle">
                 <input type="checkbox" id="bollinger-checkbox"> Bollinger Bands
             </label>
-            <span id="bollinger-bandwidth" class="bollinger-bandwidth indicator-value"></span>
-            <label class="vegas-toggle">
+            <span id="bollinger-bandwidth" class="indicator-value"></span>
+            <label class="kline-toggle">
                 <input type="checkbox" id="ama-checkbox"> Adaptive MA
             </label>
             <span id="ama-value" class="indicator-value"></span>
-            <label class="vegas-toggle disabled" id="atr-stop-label">
+            <label class="kline-toggle disabled" id="atr-stop-label">
                 <input type="checkbox" id="atr-stop-checkbox" disabled> ATRx3止损线
             </label>
             <span id="atr-stop-value" class="indicator-value"></span>
-            <label class="vegas-toggle disabled" id="vp-slope-label">
+            <label class="kline-toggle disabled" id="vp-slope-label">
                 <input type="checkbox" disabled> VP Slope
             </label>
             <span id="vp-slope-value" class="indicator-value"></span>
             <div class="indicator-blank" aria-hidden="true"></div>
         </div>
     </div>
-    
+
+    <!-- KLINE_PLATFORM_HOOK：桌面端在 kline_window.py 里把本行替换为 pywebview 版平台适配层；Web 端用下面的 webPlatform -->
     <script>
+        // 平台适配层：页面其余逻辑只依赖这里的方法名，Web 与桌面端的差异全部收敛在本层
+        // 桌面端（pywebview 的 html= 加载，页面地址可能是 about:blank）不会解析相对地址，
+        // 因此这里必须容错，避免整个脚本因 new URL 抛错而失效
+        function webApiBase() {
+            try {
+                return new URL('.', location.href).pathname;
+            } catch (e) {
+                return './';
+            }
+        }
+
+        const webPlatform = {
+            // Web 版直接走 fetch，无需等待宿主注入
+            prepare: () => Promise.resolve(),
+            async getKlineData(stockCode, days) {
+                const res = await fetch(`${webApiBase()}api/kline/${encodeURIComponent(stockCode)}?days=${days}`);
+                if (!res.ok) {
+                    throw new Error(`K线数据请求失败: ${res.status}`);
+                }
+                const payload = await res.json();
+                return payload.data || [];
+            },
+            async getAtrStopInfo(stockCode) {
+                try {
+                    const res = await fetch(`${webApiBase()}api/holdings/${encodeURIComponent(stockCode)}/atr-stop`);
+                    if (!res.ok) return { available: false };
+                    return await res.json();
+                } catch (e) {
+                    console.error('获取ATR止损信息失败:', e);
+                    return { available: false };
+                }
+            },
+            // Web 端存 localStorage 的 kline_ui；桌面端存 window_state.json
+            loadUiState() {
+                try {
+                    return JSON.parse(localStorage.getItem('kline_ui') || '{}') || {};
+                } catch (e) {
+                    return {};
+                }
+            },
+            saveUiState(state) {
+                try {
+                    localStorage.setItem('kline_ui', JSON.stringify(state));
+                } catch (e) {
+                    console.error('保存UI状态失败:', e);
+                }
+            },
+            updateDocumentTitle(stockCode, stockName) {
+                document.title = `${stockCode} ${stockName} - K线图`;
+            },
+            idleTitle: 'K线图（未指定股票）',
+        };
+
+        // 桌面端注入的 __KLINE_PLATFORM__ 优先；未注入时使用 Web 实现
+        const platform = window.__KLINE_PLATFORM__ || webPlatform;
+
         let chart = null;
         let candleSeries = null;
         let volumeSeries = null;
         let currentStockCode = null;
-        let currentStockName = null;
         let ema12Series = null;
         let ema144Series = null;
         let ema576Series = null;
@@ -214,9 +275,11 @@
         let prevCloseMap = {};
         let closeMap = {};
         let vegasIndexMap = {};
+        // 切股序号：过期请求与过期 reveal 直接丢弃，快速连点只呈现最后一只
         let loadSeq = 0;
         let currentBarCount = 0;
         const DEFAULT_VISIBLE_BARS = 120;
+        // 程序化 setData/setVisibleLogicalRange 会触发区间订阅，抑制窗口略大于一帧即可
         const RANGE_SAVE_SUPPRESS_MS = 600;
         let uiState = { vegas: false, bollinger: false, ama: false, atrStop: null, visibleFrom: null, visibleBars: null };
         let rangeSaveTimer = null;
@@ -224,37 +287,59 @@
         let rangeSaveSuppressed = false;
         let stockSwitchInProgress = false;
         let rangeUserGesture = false;
-        
+
+        const CSS_VARS = getComputedStyle(document.documentElement);
+        function cssVar(name) {
+            return CSS_VARS.getPropertyValue(name).trim();
+        }
+        // 图表颜色与 CSS 变量同源，改色只需改 <style> 的 :root
+        const COLORS = {
+            bg: cssVar('--kline-bg'),
+            text: cssVar('--kline-text'),
+            up: cssVar('--kline-up'),
+            down: cssVar('--kline-down'),
+            volumeUp: cssVar('--kline-volume-up'),
+            volumeDown: cssVar('--kline-volume-down'),
+            grid: cssVar('--kline-grid'),
+            axis: cssVar('--kline-axis'),
+        };
+
+        // 布林带开口率分档：OPEN 与筛选口径一致（tech/bollingerband.py 的 DEFAULT_BANDWIDTH_THRESHOLD，
+        // 即 trading_list.py --bandwidth 默认值，bandwidth > 阈值判定为开口）；
+        // CLOSE 仅为浮层显示分档，算法中没有这个阈值
+        const BB_BANDWIDTH_OPEN = 10.0;
+        const BB_BANDWIDTH_CLOSE = 5.0;
+
         function initChart() {
             const container = document.getElementById('chart-container');
-            
+
             chart = LightweightCharts.createChart(container, {
                 width: container.clientWidth,
                 height: container.clientHeight,
                 layout: {
-                    background: { type: 'solid', color: '#1e1e1e' },
-                    textColor: '#d4d4d4',
+                    background: { type: 'solid', color: COLORS.bg },
+                    textColor: COLORS.text,
                     fontFamily: getComputedStyle(document.body).fontFamily,
                 },
                 grid: {
-                    vertLines: { color: 'rgba(192, 192, 192, 0.1)' },
-                    horzLines: { color: 'rgba(192, 192, 192, 0.1)' },
+                    vertLines: { color: COLORS.grid },
+                    horzLines: { color: COLORS.grid },
                 },
                 crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-                rightPriceScale: { borderColor: 'rgba(192, 192, 192, 0.3)' },
+                rightPriceScale: { borderColor: COLORS.axis },
                 timeScale: {
-                    borderColor: 'rgba(192, 192, 192, 0.3)',
+                    borderColor: COLORS.axis,
                     timeVisible: true,
                     secondsVisible: false,
                 },
             });
-            
+
             candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
-                upColor: '#6ccb5f', downColor: '#f76363',
-                borderUpColor: '#6ccb5f', borderDownColor: '#f76363',
-                wickUpColor: '#6ccb5f', wickDownColor: '#f76363',
+                upColor: COLORS.up, downColor: COLORS.down,
+                borderUpColor: COLORS.up, borderDownColor: COLORS.down,
+                wickUpColor: COLORS.up, wickDownColor: COLORS.down,
             });
-            
+
             volumeSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
                 priceFormat: { type: 'volume' },
                 priceScaleId: 'volume',
@@ -262,14 +347,15 @@
             chart.priceScale('volume').applyOptions({
                 scaleMargins: { top: 0.8, bottom: 0 },
             });
-            
-            // 主价格轴上边距：库默认 top=0.2，会把最高柱顶固定在画布 20%（约 170px）处，
-            // 与浮层下沿（143px+8px）几乎重合，看起来像 K 线被浮层挡住。收紧后 K 线可用满画布高度。
+
+            // 主价格轴上边距：库默认 top=0.2，会把最高柱顶固定在画布 20% 处，
+            // 与浮层下沿（top 8px + 高 135px + 8px 间距）几乎重合，看起来像 K 线被浮层挡住。
+            // 收紧后 K 线可用满画布高度。
             chart.priceScale('right').applyOptions({
                 scaleMargins: { top: 0.06, bottom: 0.1 },
             });
-            
-            // 监听resize
+
+            // 容器尺寸随窗口/布局变化，图表跟随
             const resizeObserver = new ResizeObserver(() => {
                 chart.applyOptions({
                     width: container.clientWidth,
@@ -277,8 +363,8 @@
                 });
             });
             resizeObserver.observe(container);
-            
-            // 监听鼠标移动更新info bar
+
+            // 十字线移动时刷新浮层；十字线落在指标数据不足的日期由 effectiveIndicatorTime 兜底
             chart.subscribeCrosshairMove(param => {
                 if (!param.time || !param.point) {
                     updateInfoBar(latestBar);
@@ -300,13 +386,14 @@
                     });
                 }
             });
-            
+
             // 只有用户手势（拖动/滚轮/触摸）触发的区间变化才保存；resize、切股和程序化套用不写回
             chart.timeScale().subscribeVisibleTimeRangeChange(() => {
                 if (stockSwitchInProgress || rangeSaveSuppressed || !rangeUserGesture) return;
                 scheduleRangeSave();
             });
 
+            // 用指针位移阈值区分「点击」与「拖动」，避免单击也被当成用户改动了区间
             let pointerStart = null;
             container.addEventListener('pointerdown', (event) => {
                 pointerStart = { x: event.clientX, y: event.clientY };
@@ -333,18 +420,13 @@
                 if (!rangeSaveTimer) rangeUserGesture = false;
             }, true);
         }
-        
-        // 布林带开口率分档：10 来自筛选算法（trading_list.py 的 --bandwidth 默认 10.0，
-        // bollingerband.py 用 bandwidth > threshold 判定开口）；5 为本轮新增的产品口径，算法中无此阈值
-        const BB_BANDWIDTH_OPEN = 10.0;
-        const BB_BANDWIDTH_CLOSE = 5.0;
-        
+
         function setValueState(el, state) {
             if (!el) return;
             el.classList.remove('up', 'down', 'neutral', 'mid');
             el.classList.add(state);
         }
-        
+
         function hasIndicatorData(time) {
             if (time == null) return false;
             const idx = vegasIndexMap[time];
@@ -355,20 +437,20 @@
                 ? currentVpSlopeData.longMap[time] : null;
             return vegasOk && bw != null && vp != null;
         }
-        
+
         // 十字线日期缺少任一指标数据时，整体回落到最后交易日，保证标题与各项数值一致
         function effectiveIndicatorTime(time) {
             if (hasIndicatorData(time)) return time;
             return latestBar ? latestBar.time : null;
         }
-        
+
         function updateIndicatorTitle(time) {
             const el = document.getElementById('indicator-title');
             if (!el) return;
             const t = effectiveIndicatorTime(time);
             el.textContent = t ? `指标 ${t}` : '指标';
         }
-        
+
         function updateVegasTrend(time) {
             // 与 tech/vegas.py calculate_vegas 一致：>=576 条三线排列，否则退化为两线
             const el = document.getElementById('vegas-trend');
@@ -396,7 +478,7 @@
             el.textContent = arrow;
             setValueState(el, state);
         }
-        
+
         // ATR 止损价：仅持仓股可用（数据源 tech/atr_stop.get_holding_stop_info，与持仓tab同口径），
         // 数值取生效日期当日的止损线，与该日收盘比较上色
         function updateAtrValue(time) {
@@ -429,13 +511,14 @@
             el.textContent = v.toFixed(2);
             setValueState(el, v > close ? 'up' : v < close ? 'down' : 'neutral');
         }
-        
+
         function updateInfoBar(data) {
             const infoBar = document.getElementById('info-bar');
             if (!infoBar) return;
-            
-            if (!data) { 
-                infoBar.innerHTML = ''; 
+
+            // 无数据（切股等待期）时清空行情与全部指标显示，避免残留上一只股票的值
+            if (!data) {
+                infoBar.innerHTML = '';
                 atrStopMap = {};
                 currentAmaData = null;
                 updateIndicatorTitle(null);
@@ -445,9 +528,9 @@
                 if (amaEl) { amaEl.textContent = '—'; setValueState(amaEl, 'neutral'); }
                 const atrEl = document.getElementById('atr-stop-value');
                 if (atrEl) { atrEl.textContent = '—'; setValueState(atrEl, 'neutral'); }
-                return; 
+                return;
             }
-            
+
             // 涨跌 = 当日收盘 − 前一日收盘（同一只股票）；首根 K 线无前收盘，显示占位符
             const hasPrev = data.prevClose != null && isFinite(data.prevClose);
             const change = hasPrev ? data.close - data.prevClose : 0;
@@ -458,7 +541,7 @@
                 : v > data.prevClose ? 'up' : v < data.prevClose ? 'down' : 'neutral';
             const sign = change > 0 ? '+' : '';
             const changeText = hasPrev ? `${sign}${change.toFixed(2)} (${sign}${changePct.toFixed(2)}%)` : '—';
-            
+
             infoBar.innerHTML = `
                 <span class="title">${data.time || ''}</span>
                 <span class="label">开盘</span><span class="value ${priceClass(data.open)}">${data.open.toFixed(2)}</span>
@@ -473,12 +556,17 @@
             updateAmaValue(data.time);
             updateAtrValue(data.time);
         }
-        
+
+        // 成交量统一折算为「M（百万股）」，两位数级保留 1 位、个位数级保留 2 位
         function formatVolume(vol) {
             const v = vol / 1e6;
             return parseFloat(v.toFixed(v >= 10 ? 1 : 2)) + 'M';
         }
-        
+
+        function formatPercent(value, digits) {
+            return value.toFixed(digits) + '%';
+        }
+
         function calcEMA(values, length) {
             const alpha = 2 / (length + 1);
             const result = new Array(values.length);
@@ -488,11 +576,11 @@
             }
             return result;
         }
-        
+
         function updateVegasSeries() {
             if (!chart) return;
             const checked = document.getElementById('vegas-checkbox').checked;
-            
+
             if (checked && currentVegasData) {
                 if (!ema12Series) {
                     ema12Series = chart.addSeries(LightweightCharts.LineSeries, {
@@ -517,7 +605,7 @@
                         crosshairMarkerVisible: false,
                     });
                 }
-                
+
                 const dates = currentVegasData.dates;
                 ema12Series.setData(dates.map((date, i) => ({ time: date, value: currentVegasData.ema12[i] })));
                 ema144Series.setData(dates.map((date, i) => ({ time: date, value: currentVegasData.ema144[i] })));
@@ -528,7 +616,7 @@
                 if (ema576Series) ema576Series.setData([]);
             }
         }
-        
+
         function calcBollinger(closes, period, mult) {
             const middle = calcEMA(closes, period);
             const upper = new Array(closes.length).fill(null);
@@ -550,11 +638,11 @@
             }
             return { middle, upper, lower, bandwidth };
         }
-        
+
         function updateBollingerSeries() {
             if (!chart) return;
             const checked = document.getElementById('bollinger-checkbox').checked;
-            
+
             if (checked && currentBollingerData) {
                 if (!bbUpperSeries) {
                     bbUpperSeries = chart.addSeries(LightweightCharts.LineSeries, {
@@ -579,7 +667,7 @@
                         crosshairMarkerVisible: false,
                     });
                 }
-                
+
                 const dates = currentBollingerData.dates;
                 const upperData = [];
                 const middleData = [];
@@ -604,7 +692,7 @@
                 if (bbLowerSeries) bbLowerSeries.setData([]);
             }
         }
-        
+
         function calcAMA(closes, erPeriod, fastPeriod, slowPeriod) {
             const result = new Array(closes.length).fill(null);
             const fastSC = 2 / (fastPeriod + 1);
@@ -631,11 +719,11 @@
             }
             return result;
         }
-        
+
         function updateAmaSeries() {
             if (!chart) return;
             const checked = document.getElementById('ama-checkbox').checked;
-            
+
             if (checked && currentAmaData) {
                 if (!amaSeries) {
                     amaSeries = chart.addSeries(LightweightCharts.LineSeries, {
@@ -646,7 +734,7 @@
                         crosshairMarkerVisible: false,
                     });
                 }
-                
+
                 const dates = currentAmaData.dates;
                 const data = [];
                 for (let i = 0; i < dates.length; i++) {
@@ -659,11 +747,10 @@
                 if (amaSeries) amaSeries.setData([]);
             }
         }
-        
+
         function updateAtrStopSeries() {
             if (!chart) return;
-            const checkbox = document.getElementById('atr-stop-checkbox');
-            const checked = checkbox.checked;
+            const checked = document.getElementById('atr-stop-checkbox').checked;
 
             if (checked && currentAtrStopData && currentAtrStopData.dates) {
                 if (!atrStopSeries) {
@@ -689,7 +776,8 @@
                 if (atrStopSeries) atrStopSeries.setData([]);
             }
         }
-        
+
+        // 图表时间可能是 'YYYY-MM-DD' 字符串或 {year,month,day} 对象，统一转成日期键供 map 使用
         function timeToKey(time) {
             if (typeof time === 'string') return time;
             if (time && time.year !== undefined) {
@@ -699,23 +787,23 @@
             }
             return String(time);
         }
-        
+
         function updateBollingerBandwidth(time) {
             const el = document.getElementById('bollinger-bandwidth');
             if (!el) return;
-            
+
             const t = effectiveIndicatorTime(time);
             const bw = t && currentBollingerData && currentBollingerData.bandwidthMap
                 ? currentBollingerData.bandwidthMap[t] : null;
             if (bw != null) {
-                el.textContent = bw.toFixed(1) + '%';
+                el.textContent = formatPercent(bw, 1);
                 setValueState(el, bw > BB_BANDWIDTH_OPEN ? 'up' : bw < BB_BANDWIDTH_CLOSE ? 'down' : 'mid');
             } else {
                 el.textContent = '—';
                 setValueState(el, 'neutral');
             }
         }
-        
+
         function calcLinregSlope(values, length) {
             const n = length;
             const sumX = n * (n - 1) / 2;
@@ -734,41 +822,38 @@
             }
             return result;
         }
-        
+
         function updateVpSlopeValue(time) {
             const el = document.getElementById('vp-slope-value');
             if (!el) return;
-            
+
             const t = effectiveIndicatorTime(time);
             const longVal = t && currentVpSlopeData ? currentVpSlopeData.longMap[t] : null;
             const shortVal = t && currentVpSlopeData ? currentVpSlopeData.shortMap[t] : null;
             const stateOf = (v) => v > 0 ? 'up' : v < 0 ? 'down' : 'neutral';
             // 两个斜率各自按自身符号上色；与 vp_slope.py filter_stocks_by_slope 的 slope_long > 0 结论一致
             const parts = [];
-            if (longVal != null) parts.push(`<span class="${stateOf(longVal)}">${longVal.toFixed(1)}%</span>`);
-            if (shortVal != null) parts.push(`<span class="${stateOf(shortVal)}">${shortVal.toFixed(1)}%</span>`);
+            if (longVal != null) parts.push(`<span class="${stateOf(longVal)}">${formatPercent(longVal, 1)}</span>`);
+            if (shortVal != null) parts.push(`<span class="${stateOf(shortVal)}">${formatPercent(shortVal, 1)}</span>`);
             el.innerHTML = parts.length ? parts.join(' / ') : '—';
             setValueState(el, 'neutral');
         }
-        
+
         // 日期范围只存 visibleFrom（窗口左边界第一根的日期）和 visibleBars（窗口根数，含右侧空白）
-        // 恢复时换算成 logical range 一次设定；旧状态没有 visibleBars 时回退为最多 120 根；Web 端存 localStorage 的 kline_ui
+        // 恢复时换算成 logical range 一次设定；旧状态没有 visibleBars 时回退为最多 120 根
+        // 存储位置由 platform 决定：Web 端 localStorage，桌面端 window_state.json
         function saveUiState() {
-            try {
-                localStorage.setItem('kline_ui', JSON.stringify({
-                    vegas: document.getElementById('vegas-checkbox').checked,
-                    bollinger: document.getElementById('bollinger-checkbox').checked,
-                    ama: document.getElementById('ama-checkbox').checked,
-                    // null 表示用户从未显式改过 ATR 开关，持仓股默认勾选；true/false 为显式选择
-                    atrStop: uiState.atrStop,
-                    visibleFrom: uiState.visibleFrom || null,
-                    visibleBars: uiState.visibleBars || null,
-                }));
-            } catch (e) {
-                console.error('保存UI状态失败:', e);
-            }
+            platform.saveUiState({
+                vegas: document.getElementById('vegas-checkbox').checked,
+                bollinger: document.getElementById('bollinger-checkbox').checked,
+                ama: document.getElementById('ama-checkbox').checked,
+                // null 表示用户从未显式改过 ATR 开关，持仓股默认勾选；true/false 为显式选择
+                atrStop: uiState.atrStop,
+                visibleFrom: uiState.visibleFrom || null,
+                visibleBars: uiState.visibleBars || null,
+            });
         }
-        
+
         function saveVisibleRange() {
             if (!chart || stockSwitchInProgress || rangeSaveSuppressed) return;
             rangeUserGesture = false;
@@ -787,7 +872,7 @@
                 saveUiState();
             }
         }
-        
+
         function scheduleRangeSave() {
             if (stockSwitchInProgress || rangeSaveSuppressed || !rangeUserGesture) return;
             if (rangeSaveTimer) clearTimeout(rangeSaveTimer);
@@ -796,7 +881,7 @@
                 saveVisibleRange();
             }, 500);
         }
-        
+
         // 程序化 setData/setVisibleLogicalRange 会触发订阅，短暂抑制避免自触发写回
         function beginRangeSuppression() {
             rangeSaveSuppressed = true;
@@ -811,7 +896,7 @@
                 rangeSaveSuppressed = false;
             }, RANGE_SAVE_SUPPRESS_MS);
         }
-        
+
         // 切股/重复点击前，把尚未落盘的用户拖动立即保存，避免防抖任务被取消
         function flushPendingRangeSave() {
             if (!rangeSaveTimer) return;
@@ -819,13 +904,13 @@
             rangeSaveTimer = null;
             saveVisibleRange();
         }
-        
+
         // 切股时短暂隐藏图表，避免 setData 到最终区间套用之间的中间帧被呈现
         function setChartVisibility(visible) {
             const container = document.getElementById('chart-container');
             if (container) container.style.visibility = visible ? '' : 'hidden';
         }
-        
+
         // 等两帧再显示，确保 lightweight-charts 已按最终区间完成绘制
         function revealChartAfterRange(seq) {
             requestAnimationFrame(() => {
@@ -835,46 +920,6 @@
                     setChartVisibility(true);
                 });
             });
-        }
-        
-        function waitForApi() {
-            // Web 版本不再依赖 pywebview，接口直接走 fetch
-            return Promise.resolve();
-        }
-        
-        // === Web 版数据接口：按当前页面目录拼接，适配 /trading/ 前缀 ===
-        const API_BASE = new URL('.', location.href).pathname;
-
-        function apiUrl(path) {
-            return API_BASE + path;
-        }
-
-        async function fetchKlineData(stockCode, days) {
-            const res = await fetch(apiUrl(`api/kline/${encodeURIComponent(stockCode)}?days=${days}`));
-            if (!res.ok) {
-                throw new Error(`K线数据请求失败: ${res.status}`);
-            }
-            const payload = await res.json();
-            return payload.data || [];
-        }
-
-        async function fetchAtrStopInfo(stockCode) {
-            try {
-                const res = await fetch(apiUrl(`api/holdings/${encodeURIComponent(stockCode)}/atr-stop`));
-                if (!res.ok) return { available: false };
-                return await res.json();
-            } catch (e) {
-                console.error('获取ATR止损信息失败:', e);
-                return { available: false };
-            }
-        }
-
-        function loadUiState() {
-            try {
-                return JSON.parse(localStorage.getItem('kline_ui') || '{}') || {};
-            } catch (e) {
-                return {};
-            }
         }
 
         async function showStock(stockCode, stockName) {
@@ -899,24 +944,23 @@
             }
             let revealScheduled = false;
             try {
-                await waitForApi();
+                await platform.prepare();
                 await uiStateReady;
                 if (seq !== loadSeq) return;
-                
+
                 // 更新标题
                 document.getElementById('header-title').textContent = `${stockCode} / ${stockName}`;
-                document.title = `${stockCode} ${stockName} - K线图`;
-                
+                platform.updateDocumentTitle(stockCode, stockName);
+
                 currentStockCode = stockCode;
-                currentStockName = stockName;
-                
+
                 // 如果chart未初始化，先初始化；后续切换只更新数据，不重建实例
                 if (!chart) {
                     initChart();
                 }
-                
+
                 // 加载数据（加载完整历史，缩放时由图表自行调整可见区间）
-                const result = await fetchKlineData(stockCode, 2000);
+                const result = await platform.getKlineData(stockCode, 2000);
                 if (seq !== loadSeq) return;
                 if (result && result.length > 0) {
                     const candles = result.map(d => ({
@@ -925,9 +969,9 @@
                     }));
                     const volumes = result.map(d => ({
                         time: d.date, value: d.volume,
-                        color: d.close >= d.open ? 'rgba(108, 203, 95, 0.3)' : 'rgba(247, 99, 99, 0.3)',
+                        color: d.close >= d.open ? COLORS.volumeUp : COLORS.volumeDown,
                     }));
-                    
+
                     currentBarCount = candles.length;
                     // 数据到齐后隐藏，等最终区间一次设定完再双 rAF 显示，避免中间帧
                     setChartVisibility(false);
@@ -946,8 +990,8 @@
                         prevClose: prevCloseMap[last.date],
                     };
                     updateInfoBar(latestBar);
-                    
-                    // 计算Vegas通道EMA数据（EMA12/144/576）
+
+                    // 计算Vegas通道EMA数据（EMA12/144/576，周期与 tech/vegas.py 一致）
                     const closes = result.map(d => d.close);
                     currentVegasData = {
                         ema12: calcEMA(closes, 12),
@@ -959,8 +1003,8 @@
                     currentVegasData.dates.forEach((d, i) => { vegasIndexMap[d] = i; });
                     updateVegasSeries();
                     updateVegasTrend(latestBar.time);
-                    
-                    // 计算布林带数据（中轨EMA20，上下轨±2倍标准差）
+
+                    // 计算布林带数据（中轨EMA20，上下轨±2倍标准差，与 tech/bollingerband.py 一致）
                     currentBollingerData = calcBollinger(closes, 20, 2.0);
                     currentBollingerData.dates = result.map(d => d.date);
                     currentBollingerData.bandwidthMap = {};
@@ -969,7 +1013,7 @@
                     }
                     updateBollingerSeries();
                     updateBollingerBandwidth(null);
-                    
+
                     // 计算AMA自适应均线数据（仅用于展示，不参与筛选）
                     currentAmaData = {
                         ama: calcAMA(closes, 10, 2, 30),
@@ -979,8 +1023,9 @@
                     currentAmaData.dates.forEach((d, i) => { currentAmaData.amaMap[d] = currentAmaData.ama[i]; });
                     updateAmaSeries();
                     updateAmaValue(latestBar.time);
-                    
-                    // 计算Volume Profile Slope数据（slope_long周期100，slope_short周期10，均转为相对收盘价的百分比）
+
+                    // 计算Volume Profile Slope数据（周期与 tech/vp_slope.py 一致：slope_long 100 / slope_short 10，
+                    // 均转为相对收盘价的百分比）
                     const dates = result.map(d => d.date);
                     const slopeLong = calcLinregSlope(closes, 100);
                     const slopeShort = calcLinregSlope(closes, 10);
@@ -995,7 +1040,7 @@
                         }
                     }
                     updateVpSlopeValue(null);
-                    
+
                     // 一次定位：左边界日期对应的下标 + 窗口宽度，直接换算成 logical range
                     beginRangeSuppression();
                     const totalBars = candles.length;
@@ -1037,9 +1082,9 @@
                     revealScheduled = true;
                     revealChartAfterRange(seq);
                 }
-                
+
                 // 加载持仓 ATRx3 止损信息（仅持仓股可用，口径与持仓tab加粗一致）
-                const atrInfo = await fetchAtrStopInfo(stockCode);
+                const atrInfo = await platform.getAtrStopInfo(stockCode);
                 if (seq !== loadSeq) return;
                 const atrCb = document.getElementById('atr-stop-checkbox');
                 const atrLabel = document.getElementById('atr-stop-label');
@@ -1077,11 +1122,11 @@
                 }
             }
         }
-        
+
         const uiStateReady = (async () => {
             try {
-                await waitForApi();
-                const state = loadUiState();
+                await platform.prepare();
+                const state = await platform.loadUiState();
                 if (state) {
                     uiState.vegas = !!state.vegas;
                     uiState.bollinger = !!state.bollinger;
@@ -1101,23 +1146,21 @@
             updateBollingerSeries();
             updateAmaSeries();
         })();
-        
-        // Vegas复选框切换事件
+
+        // 各指标开关：切换后重绘对应曲线并落盘状态
         document.getElementById('vegas-checkbox').addEventListener('change', () => {
             updateVegasSeries();
             saveUiState();
         });
-        // Bollinger Bands复选框切换事件
         document.getElementById('bollinger-checkbox').addEventListener('change', () => {
             updateBollingerSeries();
             saveUiState();
         });
-        // AMA自适应均线复选框切换事件
         document.getElementById('ama-checkbox').addEventListener('change', () => {
             updateAmaSeries();
             saveUiState();
         });
-        // ATRx3止损线复选框切换事件（仅持仓股可用；显式选择写入 atrStop，未设置时持仓股默认勾选）
+        // ATRx3止损线仅持仓股可用；显式选择写入 atrStop，未设置时持仓股默认勾选
         document.getElementById('atr-stop-checkbox').addEventListener('change', () => {
             uiState.atrStop = document.getElementById('atr-stop-checkbox').checked;
             updateAtrStopSeries();
@@ -1140,7 +1183,7 @@
         if (initialCode) {
             showStock(initialCode, initialName);
         } else {
-            document.getElementById('header-title').textContent = 'K线图（未指定股票）';
+            document.getElementById('header-title').textContent = platform.idleTitle;
         }
     </script>
 </body>
