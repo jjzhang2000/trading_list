@@ -512,8 +512,14 @@ input[type="checkbox"] {
 .data-table tbody tr.trend-flat { color: #d4d4d4; }
 .data-table tbody tr.row-stop-loss { font-weight: 700; }
 
-/* 总分连续 3 日同向涨跌：字体加粗，涨跌颜色沿用上方 trend-* 规则 */
-.data-table tbody tr.trend-streak td { font-weight: 700; }
+/* 总分连续 3 日同向涨跌：字体加粗，涨跌颜色沿用上方 trend-* 规则。
+   中文系统字体往往只有 Regular/Bold 两档，font-weight 提到 800/900 无真实字形，
+   因此配合同色描边 + 零偏移阴影让笔画更实，避免只靠字重导致深浅难辨。 */
+.data-table tbody tr.trend-streak td {
+    font-weight: 900;
+    -webkit-text-stroke: 0.45px currentColor;
+    text-shadow: 0 0 0.3px currentColor, 0 0 0.3px currentColor;
+}
 
 .data-table td.total { font-weight: 600; }
 

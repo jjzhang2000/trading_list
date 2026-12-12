@@ -529,6 +529,49 @@ function showScoreHistory(item) {
 
 /* ---------- 行选择 / K线 ---------- */
 
+const NAV_TABS = ['stock', 'etf', 'holding', 'history', 'query'];
+
+function isTypingTarget(el) {
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    return ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+}
+
+/* 键盘上下键选中相邻行时，保证该行在 tab-body 内可见（sticky 表头不遮挡） */
+function scrollRowIntoView(tr) {
+    const body = $('.tab-body');
+    if (!body || !tr) return;
+    const head = body.querySelector('.tab-page.active thead');
+    const headHeight = head ? head.getBoundingClientRect().height : 0;
+    const bodyRect = body.getBoundingClientRect();
+    const rowRect = tr.getBoundingClientRect();
+    if (rowRect.top < bodyRect.top + headHeight) {
+        body.scrollTop -= (bodyRect.top + headHeight) - rowRect.top;
+    } else if (rowRect.bottom > bodyRect.bottom) {
+        body.scrollTop += rowRect.bottom - bodyRect.bottom;
+    }
+}
+
+function navigateRow(step) {
+    const tabKey = state.activeTab;
+    const items = state.items[tabKey] || [];
+    if (!items.length) return;
+
+    // 未选中时向下从首行开始、向上从末行开始；到达首/末行则保持不动
+    const selected = state.selected && state.selected.tab === tabKey;
+    const current = selected
+        ? Math.min(Math.max(state.selected.index, 0), items.length - 1)
+        : (step > 0 ? -1 : items.length);
+    const next = step > 0
+        ? Math.min(current + 1, items.length - 1)
+        : Math.max(current - 1, 0);
+    if (next === current) return;
+
+    selectRow(tabKey, next, true);
+    const row = $(`#tab-${tabKey} tbody tr[data-index="${next}"]`);
+    if (row) scrollRowIntoView(row);
+}
+
 function selectRow(tabKey, index, openKline) {
     const item = state.items[tabKey] && state.items[tabKey][index];
     if (!item) return;
@@ -621,6 +664,22 @@ function setupRowEvents() {
     document.addEventListener('scroll', hideContextMenu, true);
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') hideContextMenu();
+    });
+
+    // 上下方向键选中相邻行，效果等同鼠标点击（含 K 线联动）
+    document.addEventListener('keydown', (event) => {
+        if (event.defaultPrevented || event.ctrlKey || event.altKey
+            || event.metaKey || event.shiftKey) return;
+        const step = event.key === 'ArrowDown' ? 1 : (event.key === 'ArrowUp' ? -1 : 0);
+        if (!step) return;
+        if (isTypingTarget(event.target)) return;
+        if (!NAV_TABS.includes(state.activeTab)) return;
+        if (!(state.items[state.activeTab] || []).length) return;
+
+        // 方向键已由表格接管，阻止 tab-body 滚动
+        event.preventDefault();
+        hideContextMenu();
+        navigateRow(step);
     });
 }
 
