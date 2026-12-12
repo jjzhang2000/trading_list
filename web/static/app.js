@@ -252,6 +252,10 @@ const QUERY_INPUT_ROW = `<tr class="query-input-row">
     <td class="center total"></td>
 </tr>`;
 
+const TREND_STREAK_BOLD = 3;  // 总分连续同向涨跌达到该天数时加粗（与后端 TREND_STREAK_DAYS 一致）
+const HIGHLIGHT_TOTAL_MIN = 20;  // 总分重点区间下限（含）
+const HIGHLIGHT_TOTAL_MAX = 80;  // 总分重点区间上限（含）
+
 function renderStandardTab(tabKey) {
     const tbody = $(`#tab-${tabKey} tbody`);
     const items = state.items[tabKey] || [];
@@ -259,6 +263,15 @@ function renderStandardTab(tabKey) {
     const rows = items.map((item, index) => {
         const trend = item.trend || 'flat';
         const classes = [`trend-${trend}`];
+        const streak = Number(item.trend_streak) || 0;
+        const total = item.total;
+        if (tabKey === 'stock') {
+            if (Math.abs(streak) >= TREND_STREAK_BOLD) classes.push('trend-streak');
+            if (typeof total === 'number' && total >= HIGHLIGHT_TOTAL_MIN
+                && total <= HIGHLIGHT_TOTAL_MAX) {
+                classes.push('row-highlight');
+            }
+        }
         if (item.stop_loss) classes.push('row-stop-loss');
         if (state.selected && state.selected.tab === tabKey && state.selected.index === index) {
             classes.push('selected');

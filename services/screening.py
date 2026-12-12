@@ -109,18 +109,56 @@ def compute_total_for_date(stock_code: str, date: str) -> int:
     return trend_score.weighted_total(_read_indicator_values(stock_code, date))
 
 
+# 总分连涨/连跌的判定天数（前端据此加粗，后端按同一口径算连续天数）
+TREND_STREAK_DAYS = 3
+
+
+def _recent_totals(stock_code: str, current_total: int, count: int) -> List[int]:
+    """取最近 count 个交易日的总分序列（升序，末位固定为 current_total）。
+
+    与 get_score_history 同源（cache-first 读指标后加权求和），趋势判定与
+    连续涨跌天数判定共用本函数，保证两处口径一致；数据不足两个交易日返回空列表。
+    """
+    points = get_score_history(stock_code, count)
+    if len(points) < 2:
+        return []
+    return [p['total'] for p in points[:-1]] + [current_total]
+
+
 def get_total_trend(stock_code: str, current_total: int) -> str:
     """根据最近两个交易日总分升降返回 'up' / 'down' / 'flat'"""
-    dates = get_latest_trading_dates(stock_code, 2)
-    if len(dates) < 2:
+    totals = _recent_totals(stock_code, current_total, 2)
+    if len(totals) < 2:
         return 'flat'
-
-    prev_total = compute_total_for_date(stock_code, dates[1])
-    if current_total > prev_total:
+    if totals[-1] > totals[-2]:
         return 'up'
-    if current_total < prev_total:
+    if totals[-1] < totals[-2]:
         return 'down'
     return 'flat'
+
+
+def get_total_streak(stock_code: str, current_total: int,
+                     days: int = TREND_STREAK_DAYS) -> int:
+    """统计总分连续同向涨跌天数：正数=连涨天数，负数=连跌天数，0=最新一天持平或无数据。
+
+    口径与 get_total_trend 一致：同一批交易日、同样的总分取值，逐日比较相邻两天，
+    从最新一天往前累计同向天数；不足两个交易日时返回 0。
+    """
+    totals = _recent_totals(stock_code, current_total, days + 1)
+    if len(totals) < 2:
+        return 0
+
+    deltas = [totals[i] - totals[i - 1] for i in range(1, len(totals))]
+    direction = (deltas[-1] > 0) - (deltas[-1] < 0)
+    if direction == 0:
+        return 0
+
+    streak = 0
+    for delta in reversed(deltas):
+        if (delta > 0) - (delta < 0) != direction:
+            break
+        streak += 1
+    return direction * streak
 
 
 def get_score_history(stock_code: str, days: int = 30) -> List[dict]:
@@ -250,7 +288,10 @@ def score_and_build_items(codes: list, date: str, code_to_name: dict,
             })
         for item in items:
             _check_cancel(is_cancelled)
-            item['trend'] = get_total_trend(item['code'], item['total'])
+            # 一次取连续涨跌天数，正负号即趋势方向，避免重复查库
+            streak = get_total_streak(item['code'], item['total'])
+            item['trend_streak'] = streak
+            item['trend'] = 'up' if streak > 0 else 'down' if streak < 0 else 'flat'
         return items
     else:
         return [{'code': c, 'name': code_to_name.get(c, ''), 'er': compute_er(c, date),
