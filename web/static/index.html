@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>股票筛选系统</title>
-    <link rel="stylesheet" href="style.css?v=20261212e">
+    <link rel="stylesheet" href="style.css?v=20261212f">
 </head>
 <body>
     <div class="workspace">
@@ -60,12 +60,16 @@
 
                     <div class="status-bar" id="status-bar">
                         <div class="status-dates">
-                            <span>最新股票 <b id="status-stock-date">--</b></span>
-                            <span>最近交易 <b id="status-trade-date">--</b></span>
+                            <span>历史 <b id="status-stock-date">--</b></span>
+                            <span>交易 <b id="status-trade-date">--</b></span>
                             <span>版本 <b id="status-version">--</b></span>
                         </div>
-                        <a class="status-icp" href="https://beian.miit.gov.cn/"
-                           target="_blank" rel="noopener noreferrer">沪ICP备2026063802号-1</a>
+                        <div class="status-links">
+                            <a class="status-icp" href="https://beian.miit.gov.cn/"
+                               target="_blank" rel="noopener noreferrer">沪ICP备2026063802号-1</a>
+                            <a class="status-icp" href="https://beian.mps.gov.cn/#/query/webSearch?code=31010702011005"
+                               target="_blank" rel="noopener noreferrer">沪公网安备31010702011005号</a>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -84,6 +88,6 @@
     <input type="file" id="trade-file" accept=".xlsx,.xls" hidden>
 
     <script src="vendor/echarts.min.js"></script>
-    <script src="app.js?v=20261212e"></script>
+    <script src="app.js?v=20261212f"></script>
 </body>
 </html>

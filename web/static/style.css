@@ -594,8 +594,8 @@ input[type="checkbox"] {
 }
 
 .status-bar b {
-    color: #e0e0e0;
-    font-weight: 600;
+    color: inherit;
+    font-weight: 400;
 }
 
 .status-dates {
@@ -607,9 +607,16 @@ input[type="checkbox"] {
     overflow: hidden;
 }
 
-.status-icp {
+.status-links {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     flex: 0 0 auto;
     margin-left: auto;
+}
+
+.status-icp {
+    flex: 0 0 auto;
     color: #808080;
     font-size: 11px;
     text-decoration: none;
