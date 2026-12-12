@@ -521,6 +521,13 @@ input[type="checkbox"] {
     text-shadow: 0 0 0.3px currentColor, 0 0 0.3px currentColor;
 }
 
+/* 汉字在描边下清晰度差，名称列保持普通字重与普通渲染（仅去掉加粗，颜色不变） */
+.data-table tbody tr.trend-streak td.name {
+    font-weight: 400;
+    -webkit-text-stroke: 0;
+    text-shadow: none;
+}
+
 .data-table td.total { font-weight: 600; }
 
 .daily-status {
