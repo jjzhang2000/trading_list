@@ -18,7 +18,7 @@ trading_list/
 │   ├── bollingerband.py  # 布林带
 │   ├── occross.py        # OCC指标
 │   ├── vp_slope.py       # VP斜率
-│   └── trend_score.py    # 趋势评分（5指标加总）
+│   └── trend_score.py    # 趋势评分（加权总分，SCORE_WEIGHTS 单一来源）
 ├── data/                 # 数据模块
 │   ├── extract_data.py   # 新浪API数据获取
 │   ├── init_db.py        # 数据库初始化
@@ -162,13 +162,15 @@ def get_stock_supertrend(stock_code: str, end_date: str, days: int = 50) -> Opti
 | occross.py | `OCC_COLUMN='openclosecross'` | `get_occ_value(stock_code, date)` |
 | vp_slope.py | `VP_COLUMN='volumeprofile'` | `get_vp_value(stock_code, date)` |
 
-### 综合评分（5指标加总）
+### 综合评分（加权总分）
 
-评分公式：`strength_score = supertrend + vegas + bollingerbands + openclosecross + volumeprofile`
+评分公式：`strength_score = 3×supertrend + vegas + openclosecross + volumeprofile`（布林带权重 0，不计入总分）
 
+- 权重唯一定义在 `tech/trend_score.py` 的 `SCORE_WEIGHTS`，所有总分计算都必须调用 `trend_score.weighted_total(values)`
 - 5 个指标值均从 `stock_indicators` 表读取，已被 clamp 到 [-100, 100]
 - 缺失值按 0 计入
 - 按 `strength_score` 降序排名
+- 总分不落库：筛选排序、持仓/历史缓存展示、查询、总分曲线、CLI 均在读取时实时计算
 
 ### VP Slope筛选阈值
 

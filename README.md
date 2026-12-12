@@ -9,7 +9,7 @@
 ## 核心功能
 
 - **多指标筛选**：SuperTrend、Vegas通道、布林带、OCC、VP Slope 五个技术指标
-- **5指标加总评分**：SuperTrend、Vegas、布林带、OCC、VP Slope 五个指标简单求和作为综合强度评分
+- **加权综合评分**：SuperTrend×3 + Vegas + OCC + VP Slope 加权求和作为综合强度评分（布林带仅展示，不计入总分）
 - **趋势强度评分**：综合评分系统，量化多头趋势强弱
 - **持仓股票管理**：从数据库交易流水自动获取持仓股票（净持仓>0）；界面中结果分五个 tab 展示（股票、ETF、持仓、历史、查询）
 - **手动查询**：在筛选器组的查询框输入股票代码，实时计算并展示该股票的指标值与总分到「查询」tab，未找到时给出提示
@@ -144,7 +144,7 @@ python -m uvicorn web.app:app --host 127.0.0.1 --port 8001
     ↓
 [5/5] VP Slope筛选 → 长期斜率 slope_long > 0
     ↓
-计算趋势强度评分（5指标加总）
+计算趋势强度评分（ST×3 + Vegas + OCC + VP）
     ↓
 结果填入「股票」tab
     ↓
@@ -162,7 +162,7 @@ ETF跳过ST检查
     ↓
 [5/5] VP Slope筛选 → 长期斜率 slope_long > 0
     ↓
-计算趋势强度评分（5指标加总）
+计算趋势强度评分（ST×3 + Vegas + OCC + VP）
     ↓
 结果填入「ETF」tab
     ↓
@@ -316,25 +316,25 @@ K 线页只有一份实现：`web/static/kline.html`。桌面端 `kline_window.p
 - 可视区间只保存「左边界日期 `visibleFrom` + 可视根数 `visibleBars`」，且仅在用户拖动/滚轮/触摸后写回；切股、resize、程序化套用不写回
 - 浮层底板半透明（`rgba(37, 37, 38, 0.6)` + 2px 背景模糊），文字块另加暗底，保证压在红/绿柱上仍可读
 
-## 综合评分（5指标加总）
+## 综合评分（加权）
 
 ### 评分方式
 
-从 `stock_indicators` 表读取 5 个指标值（每个值均已被 clamp 到 [-100, 100]），简单求和即为综合评分：
+从 `stock_indicators` 表读取 5 个指标值（每个值均已被 clamp 到 [-100, 100]），按权重加权求和即为综合评分（权重唯一定义见 `tech/trend_score.py` 的 `SCORE_WEIGHTS`）：
 
 ```
-strength_score = supertrend + vegas + bollingerbands + openclosecross + volumeprofile
+strength_score = 3×supertrend + vegas + openclosecross + volumeprofile
 ```
 
-| 指标            | 含义                          | 取值范围    |
-| --------------- | ----------------------------- | ---------- |
-| supertrend      | 收盘价高于SuperTrend线的幅度(%) | -100 ~ 100 |
-| vegas           | 收盘价高于EMA144的幅度(%)       | -100 ~ 100 |
-| bollingerbands  | 布林带开口率(%)                | -100 ~ 100 |
-| openclosecross  | OCC偏离度(×1000)              | -100 ~ 100 |
-| volumeprofile   | 短期斜率 / 收盘价 (×1000)      | -100 ~ 100 |
+| 指标            | 含义                          | 取值范围    | 权重 |
+| --------------- | ----------------------------- | ---------- | --- |
+| supertrend      | 收盘价高于SuperTrend线的幅度(%) | -100 ~ 100 | 3  |
+| vegas           | 收盘价高于EMA144的幅度(%)       | -100 ~ 100 | 1  |
+| bollingerbands  | 布林带开口率(%)                | -100 ~ 100 | 0（仅展示，不计入总分） |
+| openclosecross  | OCC偏离度(×1000)              | -100 ~ 100 | 1  |
+| volumeprofile   | 短期斜率 / 收盘价 (×1000)      | -100 ~ 100 | 1  |
 
-缺失的指标按 0 计入，总分范围约 -500 ~ 500，按总分降序排名。
+缺失的指标按 0 计入，总分范围约 -600 ~ 600，按总分降序排名。总分不落库，每次筛选/展示时按当前权重实时计算。
 
 ## 输出结果
 
@@ -349,7 +349,7 @@ strength_score = supertrend + vegas + bollingerbands + openclosecross + volumepr
 | rank            | 排名                          |
 | stock_code      | 股票代码                      |
 | stock_name      | 股票名称（持仓股名前加 `*`）    |
-| strength_score  | 综合强度评分（5指标总和）       |
+| strength_score  | 综合强度评分（3×ST + Vegas + OCC + VP） |
 | supertrend      | SuperTrend偏离度              |
 | vegas           | 收盘价高于EMA144的幅度(%)       |
 | bollingerbands  | 布林带开口率(%)                |
@@ -360,8 +360,8 @@ strength_score = supertrend + vegas + bollingerbands + openclosecross + volumepr
 
 ```csv
 rank,stock_code,stock_name,strength_score,supertrend,vegas,bollingerbands,openclosecross,volumeprofile
-1,605376,博迁新材,215,34,55,28,45,53
-2,603256,宏和科技,178,41,32,19,38,48
+1,605376,博迁新材,255,34,55,28,45,53
+2,603256,宏和科技,241,41,32,19,38,48
 ```
 
 ## 命令行参数
@@ -386,7 +386,7 @@ rank,stock_code,stock_name,strength_score,supertrend,vegas,bollingerbands,opencl
 2. **API限制**：数据提取采用并发下载（默认 3 线程，兼顾速度与接口频率限制），日常增量更新只拉取最近 50 条数据，避免全量重复下载
 3. **复权因子更新**：系统会自动检测复权因子变动并重新下载数据
 4. **EMA收敛**：Vegas 通道的 EMA576 需要足够历史数据才能收敛；数据少于 144 条时跳过该股票，144~575 条时自动退化为仅判断 `close > EMA12 > EMA144` 的两线多头排列
-5. **评分口径**：strength_score = 5 指标加总（各指标值取自 `stock_indicators` 缓存，缺失按 0 计）；指标按「筛选日期」写入，同一股票不同日期的指标值相互独立
+5. **评分口径**：strength_score = 3×SuperTrend + Vegas + OCC + VP（布林带权重 0，不计入总分；各指标值取自 `stock_indicators` 缓存，缺失按 0 计）；总分不落库，实时计算；指标按「筛选日期」写入，同一股票不同日期的指标值相互独立
 6. **交易盈亏统计的已知限制**：交易流水中的「股份转出」「配股权证」等拆股/转股类业务会改变持仓股数，但发生金额为 0。当前盈亏统计（`data/migrate_trades.py` 的 `get_trade_pnl_stats`）尚未处理这类股数变化，它们暂不影响盈亏数值。等未来出现这类业务实际影响盈亏（例如拆股后卖出）时，再补充相应的股数增减逻辑。
 7. **tab 行为**：筛选成功后自动续跑策略任务，但只有「策略」tab 的内容被更新，不会自动切换到该 tab；切换 tab 仍由用户点击触发
 8. **K 线页单一来源**：K 线页仅维护 `web/static/kline.html`，桌面端由 `kline_window.py` 从同一文件生成；若页面里的图表库标签或 `KLINE_PLATFORM_HOOK` 锚点被改动，桌面端会直接报错提示同步

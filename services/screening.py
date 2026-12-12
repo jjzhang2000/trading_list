@@ -89,23 +89,24 @@ def compute_er(stock_code: str, date: str, period: int = 10) -> Optional[float]:
     return net_change / volatility
 
 
-def _read_indicator_values(stock_code: str, date: str) -> Tuple[int, int, int, int, int]:
+def _read_indicator_values(stock_code: str, date: str) -> Dict[str, int]:
     """按 cache-first 口径读取 5 个指标值，缺失按 0 计。
 
     各指标 getter 在缓存未命中时会自行计算并写入 stock_indicators，
     筛选、查询、补算三处共用本函数，保证取值口径一致。
     """
-    st_val = round(supertrend._get_st_signal(stock_code, date) or 0)
-    vegas_val = vegas.get_vegas_value(stock_code, date) or 0
-    bb_val = bollingerband.get_bb_value(stock_code, date) or 0
-    occ_val = occross.get_occ_value(stock_code, date) or 0
-    vp_val = vp_slope.get_vp_value(stock_code, date) or 0
-    return st_val, vegas_val, bb_val, occ_val, vp_val
+    return {
+        'supertrend': round(supertrend._get_st_signal(stock_code, date) or 0),
+        'vegas': vegas.get_vegas_value(stock_code, date) or 0,
+        'bollingerbands': bollingerband.get_bb_value(stock_code, date) or 0,
+        'openclosecross': occross.get_occ_value(stock_code, date) or 0,
+        'volumeprofile': vp_slope.get_vp_value(stock_code, date) or 0,
+    }
 
 
 def compute_total_for_date(stock_code: str, date: str) -> int:
-    """计算某股票在指定日期的5指标总分（优先读缓存，未命中则计算并缓存）"""
-    return sum(_read_indicator_values(stock_code, date))
+    """计算某股票在指定日期的加权总分（优先读缓存，未命中则计算并缓存）"""
+    return trend_score.weighted_total(_read_indicator_values(stock_code, date))
 
 
 def get_total_trend(stock_code: str, current_total: int) -> str:
@@ -134,7 +135,7 @@ def get_score_history(stock_code: str, days: int = 30) -> List[dict]:
     for date in dates:
         values = cached.get(date)
         if values and all(v is not None for v in values.values()):
-            total = sum(round(v) for v in values.values())
+            total = trend_score.weighted_total(values)
         else:
             total = compute_total_for_date(stock_code, date)
         result.append({'date': date, 'total': total})
@@ -289,7 +290,10 @@ def build_items_from_saved(codes: List[str], code_to_name: dict) -> List[dict]:
             'occross': oc,
             'volumeprofile': vp,
             'er': None,
-            'total': st + vg + bb + oc + vp,
+            'total': trend_score.weighted_total({
+                'supertrend': st, 'vegas': vg, 'bollingerbands': bb,
+                'openclosecross': oc, 'volumeprofile': vp,
+            }),
         })
     items.sort(key=lambda x: x['total'], reverse=True)
     return items
@@ -341,19 +345,19 @@ def load_startup_holdings_history() -> Tuple[List[dict], List[dict]]:
 
 def build_query_item(stock_code: str, date: str, name: str) -> dict:
     """计算单只股票当前日期的指标值、ER、总分与趋势，供查询tab展示。"""
-    st_val, vegas_val, bb_val, occ_val, vp_val = _read_indicator_values(stock_code, date)
+    values = _read_indicator_values(stock_code, date)
     er_val = compute_er(stock_code, date)
 
-    total = st_val + vegas_val + bb_val + occ_val + vp_val
+    total = trend_score.weighted_total(values)
 
     return {
         'code': stock_code,
         'name': name,
-        'supertrend': st_val,
-        'vegas': vegas_val,
-        'bollingerbands': bb_val,
-        'occross': occ_val,
-        'volumeprofile': vp_val,
+        'supertrend': values['supertrend'],
+        'vegas': values['vegas'],
+        'bollingerbands': values['bollingerbands'],
+        'occross': values['openclosecross'],
+        'volumeprofile': values['volumeprofile'],
         'er': er_val,
         'total': total,
         'trend': get_total_trend(stock_code, total),
