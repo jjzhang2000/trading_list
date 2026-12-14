@@ -22,7 +22,7 @@ import pandas_ta as ta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import DB_PATH
-from data.db import connect_db
+from data.db import connect_db, get_connection
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -117,7 +117,7 @@ def rebuild_stock_atr(stock_code: str) -> int:
     用于复权因子变动导致历史价格整体变化、或缓存不完整时的兜底重建。
     """
     ensure_table()
-    conn = connect_db()
+    conn = get_connection()
     try:
         rows = _load_ohlc(conn, stock_code)
         values = _compute_rows(stock_code, rows)
@@ -125,8 +125,9 @@ def rebuild_stock_atr(stock_code: str) -> int:
         _write_rows(conn, values)
         conn.commit()
         return len(values)
-    finally:
-        conn.close()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def update_stock_atr(stock_code: str) -> int:
@@ -138,7 +139,7 @@ def update_stock_atr(stock_code: str) -> int:
     - 缓存缺失/不连续（如中途被删、行情回退）：自动全量重建
     """
     ensure_table()
-    conn = connect_db()
+    conn = get_connection()
     try:
         rows = _load_ohlc(conn, stock_code)
         if not rows:
@@ -186,8 +187,9 @@ def update_stock_atr(stock_code: str) -> int:
         _write_rows(conn, values)
         conn.commit()
         return len(values)
-    finally:
-        conn.close()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def get_atr_series(stock_code: str, start_date: str, end_date: str) -> pd.Series:
@@ -204,27 +206,24 @@ def get_atr_series(stock_code: str, start_date: str, end_date: str) -> pd.Series
         预热期无有效 ATR 的日期值为 NaN。无行情数据时返回空 Series。
     """
     ensure_table()
-    conn = connect_db()
-    try:
-        dates = [r[0] for r in conn.execute(
-            "SELECT date FROM stock_daily "
-            "WHERE stock_code = ? AND date BETWEEN ? AND ? ORDER BY date",
-            (stock_code, start_date, end_date),
-        )]
-        if not dates:
-            return pd.Series(dtype=float)
+    conn = get_connection(readonly=True)
+    dates = [r[0] for r in conn.execute(
+        "SELECT date FROM stock_daily "
+        "WHERE stock_code = ? AND date BETWEEN ? AND ? ORDER BY date",
+        (stock_code, start_date, end_date),
+    )]
+    if not dates:
+        return pd.Series(dtype=float)
 
-        prior = conn.execute(
-            "SELECT COUNT(*) FROM stock_daily WHERE stock_code = ? AND date < ?",
-            (stock_code, start_date),
-        ).fetchone()[0]
-        cached = dict(conn.execute(
-            "SELECT date, atr FROM stock_atr "
-            "WHERE stock_code = ? AND date BETWEEN ? AND ?",
-            (stock_code, start_date, end_date),
-        ))
-    finally:
-        conn.close()
+    prior = conn.execute(
+        "SELECT COUNT(*) FROM stock_daily WHERE stock_code = ? AND date < ?",
+        (stock_code, start_date),
+    ).fetchone()[0]
+    cached = dict(conn.execute(
+        "SELECT date, atr FROM stock_atr "
+        "WHERE stock_code = ? AND date BETWEEN ? AND ?",
+        (stock_code, start_date, end_date),
+    ))
 
     # 只为「已过预热期且缓存缺失」的日期触发补齐，避免预热日反复回填
     missing = any(
@@ -233,15 +232,11 @@ def get_atr_series(stock_code: str, start_date: str, end_date: str) -> pd.Series
     )
     if missing:
         update_stock_atr(stock_code)
-        conn = connect_db()
-        try:
-            cached = dict(conn.execute(
-                "SELECT date, atr FROM stock_atr "
-                "WHERE stock_code = ? AND date BETWEEN ? AND ?",
-                (stock_code, start_date, end_date),
-            ))
-        finally:
-            conn.close()
+        cached = dict(conn.execute(
+            "SELECT date, atr FROM stock_atr "
+            "WHERE stock_code = ? AND date BETWEEN ? AND ?",
+            (stock_code, start_date, end_date),
+        ))
 
     values = [cached.get(date) for date in dates]
     return pd.Series(values, index=dates, dtype=float, name='atr')
@@ -250,14 +245,11 @@ def get_atr_series(stock_code: str, start_date: str, end_date: str) -> pd.Series
 def get_atr(stock_code: str, date: str) -> Optional[float]:
     """cache-first 获取单日 ATR14，无有效值返回 None。"""
     ensure_table()
-    conn = connect_db()
-    try:
-        row = conn.execute(
-            "SELECT atr FROM stock_atr WHERE stock_code = ? AND date = ?",
-            (stock_code, date),
-        ).fetchone()
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+    row = conn.execute(
+        "SELECT atr FROM stock_atr WHERE stock_code = ? AND date = ?",
+        (stock_code, date),
+    ).fetchone()
     if row is not None:
         return float(row[0])
 
@@ -283,13 +275,10 @@ def backfill(codes: Optional[Sequence[str]] = None, progress=None) -> int:
     """
     ensure_table()
     if codes is None:
-        conn = connect_db()
-        try:
-            codes = [r[0] for r in conn.execute(
-                "SELECT DISTINCT stock_code FROM stock_daily ORDER BY stock_code"
-            )]
-        finally:
-            conn.close()
+        conn = get_connection(readonly=True)
+        codes = [r[0] for r in conn.execute(
+            "SELECT DISTINCT stock_code FROM stock_daily ORDER BY stock_code"
+        )]
 
     total = len(codes)
     total_rows = 0

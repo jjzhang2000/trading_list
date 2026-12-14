@@ -18,7 +18,7 @@ from typing import Optional, List
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from data.db import connect_db
+from data.db import get_connection
 
 # stock_indicators 表的 5 个指标列，供多日期/最新指标查询共用
 INDICATOR_COLUMNS = ['supertrend', 'vegas', 'bollingerbands', 'openclosecross', 'volumeprofile']
@@ -53,20 +53,17 @@ def get_stock_price_in_range(stock_code: str, start_date: str, end_date: str) ->
         >>> df = get_stock_price_in_range('600000', '2025-01-01', '2025-03-07')
         >>> print(df.head())
     """
-    conn = connect_db()
-    
-    try:
-        query = """
-            SELECT date, open, high, low, close, volume
-            FROM stock_daily
-            WHERE stock_code = ? AND date >= ? AND date <= ?
-            ORDER BY date
-        """
-        
-        df = pd.read_sql_query(query, conn, params=(stock_code, start_date, end_date))
-        return _normalize_price_frame(df)
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+
+    query = """
+        SELECT date, open, high, low, close, volume
+        FROM stock_daily
+        WHERE stock_code = ? AND date >= ? AND date <= ?
+        ORDER BY date
+    """
+
+    df = pd.read_sql_query(query, conn, params=(stock_code, start_date, end_date))
+    return _normalize_price_frame(df)
 
 
 def get_stock_price_before_date(stock_code: str, end_date: str, limit: int) -> pd.DataFrame:
@@ -85,23 +82,20 @@ def get_stock_price_before_date(stock_code: str, end_date: str, limit: int) -> p
         >>> df = get_stock_price_before_date('600000', '2025-03-07', 100)
         >>> print(df.head())
     """
-    conn = connect_db()
-    
-    try:
-        query = """
-            SELECT date, open, high, low, close, volume
-            FROM stock_daily
-            WHERE stock_code = ? AND date <= ?
-            ORDER BY date DESC
-            LIMIT ?
-        """
-        
-        df = pd.read_sql_query(query, conn, params=(stock_code, end_date, limit))
-        if not df.empty:
-            df = df.iloc[::-1].reset_index(drop=True)
-        return _normalize_price_frame(df)
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+
+    query = """
+        SELECT date, open, high, low, close, volume
+        FROM stock_daily
+        WHERE stock_code = ? AND date <= ?
+        ORDER BY date DESC
+        LIMIT ?
+    """
+
+    df = pd.read_sql_query(query, conn, params=(stock_code, end_date, limit))
+    if not df.empty:
+        df = df.iloc[::-1].reset_index(drop=True)
+    return _normalize_price_frame(df)
 
 
 def get_stock_name(stock_code: str) -> Optional[str]:
@@ -118,15 +112,12 @@ def get_stock_name(stock_code: str) -> Optional[str]:
         >>> name = get_stock_name('600000')
         >>> print(name)
     """
-    conn = connect_db()
-    
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT stock_name FROM stock_info WHERE stock_code = ?", (stock_code,))
-        result = cursor.fetchone()
-        return result[0] if result else None
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+
+    cursor = conn.cursor()
+    cursor.execute("SELECT stock_name FROM stock_info WHERE stock_code = ?", (stock_code,))
+    result = cursor.fetchone()
+    return result[0] if result else None
 
 
 def get_all_stock_codes() -> List[str]:
@@ -141,20 +132,16 @@ def get_all_stock_codes() -> List[str]:
         >>> print(f"共有 {len(codes)} 只股票")
         >>> print(codes[:10])
     """
-    conn = connect_db()
+    conn = get_connection(readonly=True)
     cursor = conn.cursor()
-    
-    try:
-        cursor.execute("""
-            SELECT DISTINCT stock_code
-            FROM stock_daily
-            ORDER BY stock_code
-        """)
-        
-        codes = [row[0] for row in cursor.fetchall()]
-        return codes
-    finally:
-        conn.close()
+
+    cursor.execute("""
+        SELECT DISTINCT stock_code
+        FROM stock_daily
+        ORDER BY stock_code
+    """)
+
+    return [row[0] for row in cursor.fetchall()]
 
 
 def get_indicator(stock_code: str, date: str, column: str) -> Optional[int]:
@@ -169,17 +156,14 @@ def get_indicator(stock_code: str, date: str, column: str) -> Optional[int]:
     Returns:
         指标值（int，-100到100），不存在返回None
     """
-    conn = connect_db()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            f"SELECT {column} FROM stock_indicators WHERE stock_code = ? AND date = ?",
-            (stock_code, date)
-        )
-        result = cursor.fetchone()
-        return result[0] if result and result[0] is not None else None
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+    cursor = conn.cursor()
+    cursor.execute(
+        f"SELECT {column} FROM stock_indicators WHERE stock_code = ? AND date = ?",
+        (stock_code, date)
+    )
+    result = cursor.fetchone()
+    return result[0] if result and result[0] is not None else None
 
 
 def get_indicators_range(stock_code: str, dates: List[str]) -> dict:
@@ -193,17 +177,14 @@ def get_indicators_range(stock_code: str, dates: List[str]) -> dict:
 
     placeholders = ','.join('?' for _ in dates)
     columns = ', '.join(INDICATOR_COLUMNS)
-    conn = connect_db()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            f"SELECT date, {columns} "
-            f"FROM stock_indicators WHERE stock_code = ? AND date IN ({placeholders})",
-            (stock_code, *dates)
-        )
-        return {row[0]: dict(zip(INDICATOR_COLUMNS, row[1:])) for row in cursor.fetchall()}
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+    cursor = conn.cursor()
+    cursor.execute(
+        f"SELECT date, {columns} "
+        f"FROM stock_indicators WHERE stock_code = ? AND date IN ({placeholders})",
+        (stock_code, *dates)
+    )
+    return {row[0]: dict(zip(INDICATOR_COLUMNS, row[1:])) for row in cursor.fetchall()}
 
 
 def get_latest_indicators(stock_code: str) -> Optional[dict]:
@@ -217,21 +198,18 @@ def get_latest_indicators(stock_code: str) -> Optional[dict]:
         字典，包含 date 及 5 个指标值（缺失为 None）；无记录返回 None
     """
     columns = ', '.join(INDICATOR_COLUMNS)
-    conn = connect_db()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            f"SELECT date, {columns} "
-            "FROM stock_indicators WHERE stock_code = ? "
-            "ORDER BY date DESC LIMIT 1",
-            (stock_code,)
-        )
-        result = cursor.fetchone()
-        if not result:
-            return None
-        return dict(zip(['date'] + INDICATOR_COLUMNS, result))
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+    cursor = conn.cursor()
+    cursor.execute(
+        f"SELECT date, {columns} "
+        "FROM stock_indicators WHERE stock_code = ? "
+        "ORDER BY date DESC LIMIT 1",
+        (stock_code,)
+    )
+    result = cursor.fetchone()
+    if not result:
+        return None
+    return dict(zip(['date'] + INDICATOR_COLUMNS, result))
 
 
 def get_latest_trading_dates(stock_code: str, limit: int = 2) -> List[str]:
@@ -245,17 +223,14 @@ def get_latest_trading_dates(stock_code: str, limit: int = 2) -> List[str]:
     Returns:
         日期字符串列表（YYYY-MM-DD格式），按日期降序排列
     """
-    conn = connect_db()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT DISTINCT date FROM stock_daily WHERE stock_code = ? "
-            "ORDER BY date DESC LIMIT ?",
-            (stock_code, limit)
-        )
-        return [row[0] for row in cursor.fetchall()]
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT DISTINCT date FROM stock_daily WHERE stock_code = ? "
+        "ORDER BY date DESC LIMIT ?",
+        (stock_code, limit)
+    )
+    return [row[0] for row in cursor.fetchall()]
 
 
 def get_latest_trading_date() -> Optional[str]:
@@ -265,14 +240,11 @@ def get_latest_trading_date() -> Optional[str]:
     Returns:
         最新交易日日期字符串（YYYY-MM-DD格式）；无数据时返回None
     """
-    conn = connect_db()
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT MAX(date) FROM stock_daily")
-        result = cursor.fetchone()
-        return result[0] if result else None
-    finally:
-        conn.close()
+    conn = get_connection(readonly=True)
+    cursor = conn.cursor()
+    cursor.execute("SELECT MAX(date) FROM stock_daily")
+    result = cursor.fetchone()
+    return result[0] if result else None
 
 
 def resolve_trading_date(date: Optional[str] = None) -> str:
@@ -291,7 +263,7 @@ def save_indicator(stock_code: str, date: str, column: str, value: int):
         value: int值，会被 clamp 到 [-100, 100]
     """
     value = max(-100, min(100, int(value)))
-    conn = connect_db()
+    conn = get_connection()
     try:
         cursor = conn.cursor()
         cursor.execute(
@@ -300,8 +272,9 @@ def save_indicator(stock_code: str, date: str, column: str, value: int):
             (stock_code, date, value)
         )
         conn.commit()
-    finally:
-        conn.close()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def get_all_stock_codes_with_names() -> List[tuple]:
@@ -317,21 +290,17 @@ def get_all_stock_codes_with_names() -> List[tuple]:
         >>> for code, name in stocks[:10]:
         >>>     print(f"{code} - {name}")
     """
-    conn = connect_db()
+    conn = get_connection(readonly=True)
     cursor = conn.cursor()
-    
-    try:
-        cursor.execute("""
-            SELECT DISTINCT sd.stock_code, COALESCE(si.stock_name, '') as stock_name
-            FROM stock_daily sd
-            LEFT JOIN stock_info si ON sd.stock_code = si.stock_code
-            ORDER BY sd.stock_code
-        """)
-        
-        stocks = [(row[0], row[1]) for row in cursor.fetchall()]
-        return stocks
-    finally:
-        conn.close()
+
+    cursor.execute("""
+        SELECT DISTINCT sd.stock_code, COALESCE(si.stock_name, '') as stock_name
+        FROM stock_daily sd
+        LEFT JOIN stock_info si ON sd.stock_code = si.stock_code
+        ORDER BY sd.stock_code
+    """)
+
+    return [(row[0], row[1]) for row in cursor.fetchall()]
 
 
 def main():

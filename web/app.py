@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import DB_PATH, VERSION
-from data.db import connect_db
+from data.db import get_connection
 from utils.logger import get_logger
 from web.routers.api import router as api_router
 from web.routers.jobs import router as jobs_router
@@ -54,11 +54,8 @@ def get_version():
 def healthz():
     """检查数据库可读并返回最新交易日。"""
     try:
-        conn = connect_db(DB_PATH)
-        try:
-            row = conn.execute('SELECT MAX(date) FROM stock_daily').fetchone()
-        finally:
-            conn.close()
+        conn = get_connection(readonly=True)
+        row = conn.execute('SELECT MAX(date) FROM stock_daily').fetchone()
 
         latest = row[0] if row else None
         if not latest:
@@ -119,9 +116,15 @@ def _warmup_indicators() -> None:
         logger.warning('指标计算预热失败: %s', exc)
 
 
+# 常驻只读连接：进程存活期间持有 WAL 索引，避免 -wal/-shm 反复创建与删除
+_keepalive_conn = None
+
+
 @app.on_event('startup')
 def _startup_warmup() -> None:
-    """启动后异步预热，不阻塞服务就绪。"""
+    """启动后异步预热，不阻塞服务就绪；同时保持一个常驻只读连接。"""
+    global _keepalive_conn
+    _keepalive_conn = get_connection(readonly=True)
     threading.Thread(
         target=_warmup_indicators,
         daemon=True,

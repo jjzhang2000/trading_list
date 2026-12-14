@@ -27,7 +27,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from config import DB_PATH, EXCEL_PATH
-from data.db import connect_db
+from data.db import connect_db, get_connection
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -452,18 +452,15 @@ def get_trade_pnl_stats(db_path: str = DB_PATH) -> dict:
         直接累加金额（金额为 0，因此不影响盈亏数值）。等未来出现这类业务实际
         影响盈亏（例如拆股后卖出）时，再补充相应的股数增减逻辑。
     """
-    conn = connect_db(db_path)
+    conn = get_connection(db_path, readonly=True)
     cursor = conn.cursor()
-    try:
-        cursor.execute(f'''
-            SELECT account, stock_code, trade_date, business_name, trade_quantity, amount
-            FROM trade_records
-            WHERE business_name NOT IN {_BANK_BUSINESS_SQL}
-            ORDER BY account, stock_code, trade_date, id
-        ''')
-        rows = cursor.fetchall()
-    finally:
-        conn.close()
+    cursor.execute(f'''
+        SELECT account, stock_code, trade_date, business_name, trade_quantity, amount
+        FROM trade_records
+        WHERE business_name NOT IN {_BANK_BUSINESS_SQL}
+        ORDER BY account, stock_code, trade_date, id
+    ''')
+    rows = cursor.fetchall()
 
     _positions, pnl_by_account = _replay_positions(rows)
     return pnl_by_account
@@ -488,39 +485,36 @@ def get_holding_valuation_stats(db_path: str = DB_PATH) -> dict:
     Returns:
         {账户: {'market_value': 持仓估值, 'cost': 持仓成本, 'floating_pnl': 持仓浮盈}, ...}
     """
-    conn = connect_db(db_path)
+    conn = get_connection(db_path, readonly=True)
     cursor = conn.cursor()
-    try:
-        cursor.execute(f'''
-            SELECT account, stock_code, trade_date, business_name, trade_quantity, amount
-            FROM trade_records
-            WHERE stock_code IS NOT NULL
-              AND business_name NOT IN {_BANK_BUSINESS_SQL}
-            ORDER BY account, stock_code, trade_date, id
-        ''')
-        rows = cursor.fetchall()
+    cursor.execute(f'''
+        SELECT account, stock_code, trade_date, business_name, trade_quantity, amount
+        FROM trade_records
+        WHERE stock_code IS NOT NULL
+          AND business_name NOT IN {_BANK_BUSINESS_SQL}
+        ORDER BY account, stock_code, trade_date, id
+    ''')
+    rows = cursor.fetchall()
 
-        positions, _pnl = _replay_positions(rows)
+    positions, _pnl = _replay_positions(rows)
 
-        result = {}
-        for account, pos_map in positions.items():
-            market_value = 0.0
-            cost = 0.0
-            for stock_code, (qty, _cost) in pos_map.items():
-                if qty <= 0:
-                    continue
-                cost += _cost
-                close = _latest_close(conn, stock_code)
-                if close is not None:
-                    market_value += qty * close
+    result = {}
+    for account, pos_map in positions.items():
+        market_value = 0.0
+        cost = 0.0
+        for stock_code, (qty, _cost) in pos_map.items():
+            if qty <= 0:
+                continue
+            cost += _cost
+            close = _latest_close(conn, stock_code)
+            if close is not None:
+                market_value += qty * close
 
-            result[account] = {
-                'market_value': round(market_value, 2),
-                'cost': round(cost, 2),
-                'floating_pnl': round(market_value - cost, 2),
-            }
-    finally:
-        conn.close()
+        result[account] = {
+            'market_value': round(market_value, 2),
+            'cost': round(cost, 2),
+            'floating_pnl': round(market_value - cost, 2),
+        }
 
     return result
 
@@ -531,20 +525,17 @@ def _position_codes(db_path: str, closed: bool) -> List[str]:
     只统计会真实改变持仓股数的业务（证券买入/证券卖出/红股入账）。
     """
     having = '= 0' if closed else '> 0'
-    conn = connect_db(db_path)
-    try:
-        rows = conn.execute(f'''
-            SELECT stock_code
-            FROM trade_records
-            WHERE stock_code IS NOT NULL
-              AND {_POSITION_BUSINESS_SQL}
-            GROUP BY stock_code
-            HAVING SUM(trade_quantity) {having}
-            ORDER BY stock_code
-        ''').fetchall()
-        return [row[0] for row in rows]
-    finally:
-        conn.close()
+    conn = get_connection(db_path, readonly=True)
+    rows = conn.execute(f'''
+        SELECT stock_code
+        FROM trade_records
+        WHERE stock_code IS NOT NULL
+          AND {_POSITION_BUSINESS_SQL}
+        GROUP BY stock_code
+        HAVING SUM(trade_quantity) {having}
+        ORDER BY stock_code
+    ''').fetchall()
+    return [row[0] for row in rows]
 
 
 def get_holding_position_codes(db_path: str = DB_PATH) -> List[str]:
@@ -596,19 +587,16 @@ def get_current_holding_entry(stock_code: str,
     Returns:
         (买入日期, 买入价)；无法确定时返回 None
     """
-    conn = connect_db(db_path)
+    conn = get_connection(db_path, readonly=True)
     cursor = conn.cursor()
-    try:
-        cursor.execute(f'''
-            SELECT trade_date, business_name, trade_price, trade_quantity
-            FROM trade_records
-            WHERE stock_code = ?
-              AND {_POSITION_BUSINESS_SQL}
-            ORDER BY trade_date, id
-        ''', (stock_code,))
-        rows = cursor.fetchall()
-    finally:
-        conn.close()
+    cursor.execute(f'''
+        SELECT trade_date, business_name, trade_price, trade_quantity
+        FROM trade_records
+        WHERE stock_code = ?
+          AND {_POSITION_BUSINESS_SQL}
+        ORDER BY trade_date, id
+    ''', (stock_code,))
+    rows = cursor.fetchall()
 
     net = 0
     entry = None
