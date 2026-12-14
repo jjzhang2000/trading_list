@@ -90,6 +90,8 @@ const state = {
     // 股票 tab 总分筛选：默认四项全选，勾选状态存 localStorage，仅前端生效
     totalFilter: loadTotalFilter(),
     totalFilterOpen: false,
+    totalFilterWatchTimer: null,
+    totalFilterOutsideMs: null,
 };
 
 function $(selector, root = document) {
@@ -334,6 +336,49 @@ function positionTotalFilterMenu(menu, anchor) {
     menu.style.top = `${top}px`;
 }
 
+/* 鼠标离开菜单与总分表头约 1 秒后自动收起，避免遮挡数据。
+   用 :hover 轮询而非 mousemove：指针进入右侧 K 线 iframe 时父文档收不到鼠标事件，
+   但:hover 状态仍能正确反映指针是否在这两个区域内。 */
+const TOTAL_FILTER_AUTO_HIDE_MS = 1000;
+const TOTAL_FILTER_HOVER_POLL_MS = 200;
+
+function inTotalFilterArea(target) {
+    if (!target || !target.closest) return false;
+    return Boolean(target.closest('#total-filter-menu') || target.closest('th.th-filter'));
+}
+
+function isPointerInTotalFilterArea() {
+    const menu = $('#total-filter-menu');
+    if (menu && !menu.hidden && menu.matches(':hover')) return true;
+    return $all('th.th-filter').some((th) => th.matches(':hover'));
+}
+
+function stopTotalFilterHoverWatch() {
+    if (state.totalFilterWatchTimer) {
+        clearInterval(state.totalFilterWatchTimer);
+        state.totalFilterWatchTimer = null;
+    }
+    state.totalFilterOutsideMs = null;
+}
+
+function startTotalFilterHoverWatch() {
+    stopTotalFilterHoverWatch();
+    state.totalFilterWatchTimer = setInterval(() => {
+        if (isPointerInTotalFilterArea()) {
+            // 回到菜单或表头区域，重新计时
+            state.totalFilterOutsideMs = null;
+            return;
+        }
+        if (state.totalFilterOutsideMs === null) {
+            state.totalFilterOutsideMs = Date.now();
+            return;
+        }
+        if (Date.now() - state.totalFilterOutsideMs >= TOTAL_FILTER_AUTO_HIDE_MS) {
+            hideTotalFilterMenu();
+        }
+    }, TOTAL_FILTER_HOVER_POLL_MS);
+}
+
 function toggleTotalFilterMenu(anchor) {
     const menu = ensureTotalFilterMenu();
     if (!menu.hidden) {
@@ -343,9 +388,11 @@ function toggleTotalFilterMenu(anchor) {
     syncTotalFilterMenu();
     positionTotalFilterMenu(menu, anchor);
     state.totalFilterOpen = true;
+    startTotalFilterHoverWatch();
 }
 
 function hideTotalFilterMenu() {
+    stopTotalFilterHoverWatch();
     const menu = $('#total-filter-menu');
     if (menu) menu.hidden = true;
     state.totalFilterOpen = false;
@@ -878,12 +925,9 @@ function setupRowEvents() {
     }
 
     document.addEventListener('click', hideContextMenu);
-    // 点击筛选菜单与其按钮之外的位置时收起筛选菜单
+    // 点击筛选菜单与总分表头之外的位置时收起筛选菜单
     document.addEventListener('click', (event) => {
-        if (!state.totalFilterOpen) return;
-        if (event.target.closest
-            && (event.target.closest('#total-filter-menu')
-                || event.target.closest('th.th-filter'))) return;
+        if (!state.totalFilterOpen || inTotalFilterArea(event.target)) return;
         hideTotalFilterMenu();
     });
     document.addEventListener('scroll', hideContextMenu, true);
