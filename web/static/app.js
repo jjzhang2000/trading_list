@@ -30,12 +30,11 @@ const STANDARD_COLUMNS = [
     { key: 'occross', label: 'OCC', align: 'center', width: '10%' },
     { key: 'volumeprofile', label: 'VP', align: 'center', width: '10%' },
     { key: 'er', label: 'ER', align: 'center', width: '10%',
-        tip: 'ER 效率系数：+/- 表示涨跌方向\n'
+        tip: 'ER系数：+涨-跌\n'
             + '0-20 震荡\n'
             + '20-30 混合\n'
             + '30-60 趋势\n'
-            + '60-100 强趋势\n'
-            + '（分档按绝对值）' },
+            + '60-100 强趋势' },
     { key: 'total', label: '总分', align: 'center', width: '10%' },
 ];
 
@@ -88,6 +87,9 @@ const state = {
     klinePending: null,
     tradeUploadBusy: false,
     uploadNote: '',
+    // 股票 tab 总分筛选：默认四项全选，勾选状态存 localStorage，仅前端生效
+    totalFilter: loadTotalFilter(),
+    totalFilterOpen: false,
 };
 
 function $(selector, root = document) {
@@ -189,7 +191,7 @@ async function apiFetch(path, options = {}) {
 
 /* ---------- 表格 ---------- */
 
-function makeTable(columns) {
+function makeTable(columns, options = {}) {
     const table = document.createElement('table');
     table.className = 'data-table';
 
@@ -197,9 +199,23 @@ function makeTable(columns) {
     const tr = document.createElement('tr');
     columns.forEach((col) => {
         const th = document.createElement('th');
-        th.textContent = col.label;
         if (col.width) th.style.width = col.width;
         if (col.tip) th.dataset.tip = col.tip;
+        if (options.filterColumn === col.key) {
+            // 表头内嵌筛选入口：文字 + 漏斗图标，点击整个表头展开菜单
+            th.classList.add('th-filter');
+            th.title = '筛选总分涨跌';
+            th.appendChild(document.createTextNode(col.label));
+            th.appendChild(makeTotalFilterIcon());
+            th.addEventListener('click', (event) => {
+                // 阻止冒泡，避免触发 document 的收起菜单逻辑
+                event.preventDefault();
+                event.stopPropagation();
+                toggleTotalFilterMenu(th);
+            });
+        } else {
+            th.textContent = col.label;
+        }
         tr.appendChild(th);
     });
     thead.appendChild(tr);
@@ -208,6 +224,139 @@ function makeTable(columns) {
     const tbody = document.createElement('tbody');
     table.appendChild(tbody);
     return table;
+}
+
+/* ---------- 总分表头筛选（连涨/涨/跌/连跌） ---------- */
+
+/* 与 kline.html 的 kline_ui 同口径：Web 端 UI 状态存 localStorage（JSON），读写失败回退默认值 */
+function loadTotalFilter() {
+    const defaults = { streakUp: true, up: true, down: true, streakDown: true };
+    try {
+        const saved = JSON.parse(localStorage.getItem('total_filter') || '{}') || {};
+        Object.keys(defaults).forEach((key) => {
+            if (typeof saved[key] === 'boolean') defaults[key] = saved[key];
+        });
+    } catch (e) {
+        /* 本地存储不可用时保持默认全选 */
+    }
+    return defaults;
+}
+
+function saveTotalFilter() {
+    try {
+        localStorage.setItem('total_filter', JSON.stringify(state.totalFilter));
+    } catch (e) {
+        console.error('保存总分筛选状态失败:', e);
+    }
+}
+
+const TOTAL_FILTER_OPTIONS = [
+    { key: 'streakUp', label: '连涨', match: (streak) => streak >= TREND_STREAK_BOLD },
+    { key: 'up', label: '涨', match: (streak) => streak > 0 && streak < TREND_STREAK_BOLD },
+    { key: 'down', label: '跌', match: (streak) => streak < 0 && streak > -TREND_STREAK_BOLD },
+    { key: 'streakDown', label: '连跌', match: (streak) => streak <= -TREND_STREAK_BOLD },
+];
+
+function passesTotalFilter(item) {
+    const streak = Number(item.trend_streak) || 0;
+    // 总分持平（trend_streak=0）不属于四类，任何勾选组合下都显示
+    if (!streak) return true;
+    const option = TOTAL_FILTER_OPTIONS.find((opt) => opt.match(streak));
+    return option ? state.totalFilter[option.key] !== false : true;
+}
+
+function isTotalFilterAllOn() {
+    return TOTAL_FILTER_OPTIONS.every((opt) => state.totalFilter[opt.key] !== false);
+}
+
+function makeTotalFilterIcon() {
+    const icon = document.createElement('span');
+    icon.className = 'th-filter-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = '<svg viewBox="0 0 12 12">'
+        + '<path fill="currentColor" d="M1 2h10L7.4 6.3v4.3L4.6 9.2V6.3L1 2z"/></svg>';
+    return icon;
+}
+
+function ensureTotalFilterMenu() {
+    let menu = $('#total-filter-menu');
+    if (menu) return menu;
+
+    menu = document.createElement('div');
+    menu.id = 'total-filter-menu';
+    menu.className = 'context-menu total-filter-menu';
+    menu.hidden = true;
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = TOTAL_FILTER_OPTIONS.map((opt) => `
+        <button type="button" role="menuitemcheckbox" data-filter="${opt.key}">
+            <span class="filter-check">✓</span>${opt.label}
+        </button>`).join('');
+    document.body.appendChild(menu);
+
+    menu.addEventListener('click', (event) => {
+        const btn = event.target.closest('button[data-filter]');
+        if (!btn) return;
+        event.stopPropagation();
+        toggleTotalFilter(btn.dataset.filter);
+    });
+    return menu;
+}
+
+function syncTotalFilterMenu() {
+    const menu = ensureTotalFilterMenu();
+    $all('button[data-filter]', menu).forEach((btn) => {
+        const on = state.totalFilter[btn.dataset.filter] !== false;
+        btn.classList.toggle('checked', on);
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    // 任一选项未勾选时高亮表头，提示筛选已生效
+    $all('th.th-filter').forEach((th) => {
+        th.classList.toggle('active', !isTotalFilterAllOn());
+    });
+}
+
+function positionTotalFilterMenu(menu, anchor) {
+    const gap = 4;
+    const edge = 4;
+    const rect = anchor.getBoundingClientRect();
+    menu.hidden = false;
+    menu.style.left = `${rect.left}px`;
+    menu.style.top = `${rect.bottom + gap}px`;
+
+    // 右/下越界时收进窗口或翻到表头上方
+    const box = menu.getBoundingClientRect();
+    let left = rect.left;
+    let top = rect.bottom + gap;
+    if (left + box.width > window.innerWidth - edge) left = window.innerWidth - box.width - edge;
+    if (left < edge) left = edge;
+    if (top + box.height > window.innerHeight - edge) top = rect.top - box.height - gap;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+}
+
+function toggleTotalFilterMenu(anchor) {
+    const menu = ensureTotalFilterMenu();
+    if (!menu.hidden) {
+        hideTotalFilterMenu();
+        return;
+    }
+    syncTotalFilterMenu();
+    positionTotalFilterMenu(menu, anchor);
+    state.totalFilterOpen = true;
+}
+
+function hideTotalFilterMenu() {
+    const menu = $('#total-filter-menu');
+    if (menu) menu.hidden = true;
+    state.totalFilterOpen = false;
+}
+
+function toggleTotalFilter(key) {
+    state.totalFilter[key] = !state.totalFilter[key];
+    saveTotalFilter();
+    syncTotalFilterMenu();
+    // 只重绘行，菜单保持展开便于连续勾选
+    renderStandardTab('stock');
 }
 
 /* ---------- 表头提示框 ---------- */
@@ -271,7 +420,11 @@ function buildTables() {
             page.appendChild(makeTable(DAILY_COLUMNS));
             return;
         }
-        page.appendChild(makeTable(STANDARD_COLUMNS));
+        // 仅股票 tab 的总分表头带涨跌筛选入口
+        page.appendChild(makeTable(
+            STANDARD_COLUMNS,
+            def.key === 'stock' ? { filterColumn: 'total' } : {}
+        ));
     });
 }
 
@@ -321,6 +474,8 @@ function renderStandardTab(tabKey) {
     const items = state.items[tabKey] || [];
 
     const rows = items.map((item, index) => {
+        // 总分筛选只作用于股票 tab；未勾选的类别整行不渲染（data-index 仍指向原数组）
+        if (tabKey === 'stock' && !passesTotalFilter(item)) return '';
         const trend = item.trend || 'flat';
         const classes = [`trend-${trend}`];
         const streak = Number(item.trend_streak) || 0;
@@ -409,6 +564,7 @@ function renderDaily() {
 
 function switchTab(tabKey) {
     state.activeTab = tabKey;
+    hideTotalFilterMenu();
     $all('#tabs button').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.tab === tabKey);
     });
@@ -614,21 +770,22 @@ function scrollRowIntoView(tr) {
 
 function navigateRow(step) {
     const tabKey = state.activeTab;
-    const items = state.items[tabKey] || [];
-    if (!items.length) return;
+    // 已被筛选隐藏的行不参与上下键导航
+    const order = $all(`#tab-${tabKey} tbody tr[data-index]`)
+        .map((tr) => Number(tr.dataset.index));
+    if (!order.length) return;
 
     // 未选中时向下从首行开始、向上从末行开始；到达首/末行则保持不动
     const selected = state.selected && state.selected.tab === tabKey;
-    const current = selected
-        ? Math.min(Math.max(state.selected.index, 0), items.length - 1)
-        : (step > 0 ? -1 : items.length);
+    const current = selected ? order.indexOf(state.selected.index) : -1;
     const next = step > 0
-        ? Math.min(current + 1, items.length - 1)
-        : Math.max(current - 1, 0);
+        ? (current < 0 ? 0 : Math.min(current + 1, order.length - 1))
+        : (current < 0 ? order.length - 1 : Math.max(current - 1, 0));
     if (next === current) return;
 
-    selectRow(tabKey, next, true);
-    const row = $(`#tab-${tabKey} tbody tr[data-index="${next}"]`);
+    const index = order[next];
+    selectRow(tabKey, index, true);
+    const row = $(`#tab-${tabKey} tbody tr[data-index="${index}"]`);
     if (row) scrollRowIntoView(row);
 }
 
@@ -721,9 +878,21 @@ function setupRowEvents() {
     }
 
     document.addEventListener('click', hideContextMenu);
+    // 点击筛选菜单与其按钮之外的位置时收起筛选菜单
+    document.addEventListener('click', (event) => {
+        if (!state.totalFilterOpen) return;
+        if (event.target.closest
+            && (event.target.closest('#total-filter-menu')
+                || event.target.closest('th.th-filter'))) return;
+        hideTotalFilterMenu();
+    });
     document.addEventListener('scroll', hideContextMenu, true);
+    window.addEventListener('resize', hideTotalFilterMenu);
     document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') hideContextMenu();
+        if (event.key === 'Escape') {
+            hideContextMenu();
+            hideTotalFilterMenu();
+        }
     });
 
     // 上下方向键选中相邻行，效果等同鼠标点击（含 K 线联动）
@@ -1528,6 +1697,8 @@ function setupButtons() {
 
 document.addEventListener('DOMContentLoaded', () => {
     buildTables();
+    // 回填上次保存的勾选状态：菜单勾选与表头高亮
+    syncTotalFilterMenu();
     setupTabs();
     setupRowEvents();
     setupButtons();
