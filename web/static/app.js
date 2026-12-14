@@ -29,7 +29,13 @@ const STANDARD_COLUMNS = [
     { key: 'bollingerbands', label: 'BB', align: 'center', width: '10%' },
     { key: 'occross', label: 'OCC', align: 'center', width: '10%' },
     { key: 'volumeprofile', label: 'VP', align: 'center', width: '10%' },
-    { key: 'er', label: 'ER', align: 'center', width: '10%' },
+    { key: 'er', label: 'ER', align: 'center', width: '10%',
+        tip: 'ER 效率系数：+/- 表示涨跌方向\n'
+            + '0-20 震荡\n'
+            + '20-30 混合\n'
+            + '30-60 趋势\n'
+            + '60-100 强趋势\n'
+            + '（分档按绝对值）' },
     { key: 'total', label: '总分', align: 'center', width: '10%' },
 ];
 
@@ -193,6 +199,7 @@ function makeTable(columns) {
         const th = document.createElement('th');
         th.textContent = col.label;
         if (col.width) th.style.width = col.width;
+        if (col.tip) th.dataset.tip = col.tip;
         tr.appendChild(th);
     });
     thead.appendChild(tr);
@@ -202,6 +209,59 @@ function makeTable(columns) {
     table.appendChild(tbody);
     return table;
 }
+
+/* ---------- 表头提示框 ---------- */
+
+let tableTipEl = null;
+
+function ensureTableTip() {
+    if (!tableTipEl) {
+        tableTipEl = document.createElement('div');
+        tableTipEl.className = 'table-tip';
+        tableTipEl.hidden = true;
+        document.body.appendChild(tableTipEl);
+    }
+    return tableTipEl;
+}
+
+function showTableTip(th) {
+    const tip = ensureTableTip();
+    tip.textContent = th.dataset.tip;
+    tip.hidden = false;
+
+    // 默认贴着表头下方显示；右/下越界时收进窗口或翻到表头上方
+    const rect = th.getBoundingClientRect();
+    const gap = 6;
+    const edge = 4;
+    let left = rect.left;
+    let top = rect.bottom + gap;
+    if (left + tip.offsetWidth > window.innerWidth - edge) {
+        left = window.innerWidth - tip.offsetWidth - edge;
+    }
+    if (left < edge) left = edge;
+    if (top + tip.offsetHeight > window.innerHeight - edge) {
+        top = rect.top - tip.offsetHeight - gap;
+    }
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+}
+
+function hideTableTip() {
+    if (tableTipEl) tableTipEl.hidden = true;
+}
+
+document.addEventListener('mouseover', (event) => {
+    const th = event.target.closest && event.target.closest('th[data-tip]');
+    if (th) showTableTip(th);
+});
+
+document.addEventListener('mouseout', (event) => {
+    if (event.target.closest && event.target.closest('th[data-tip]')) hideTableTip();
+});
+
+// 滚动/缩放后提示框位置会漂移，直接收起
+window.addEventListener('scroll', hideTableTip, true);
+window.addEventListener('resize', hideTableTip);
 
 function buildTables() {
     TABS.forEach((def) => {

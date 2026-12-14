@@ -440,6 +440,8 @@ input[type="checkbox"] {
     vertical-align: middle;
 }
 
+.data-table th[data-tip] { cursor: help; }
+
 .data-table td {
     height: auto;
     padding: 3px 4px;
@@ -641,6 +643,24 @@ input[type="checkbox"] {
 .status-icp:hover {
     color: #9cdcfe;
     text-decoration: underline;
+}
+
+/* ---------- 表头提示框 ---------- */
+
+.table-tip {
+    position: fixed;
+    z-index: 1800;
+    max-width: 260px;
+    padding: 6px 8px;
+    background: #252526;
+    border: 1px solid #555555;
+    border-radius: 4px;
+    color: #d4d4d4;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: pre-line;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
 }
 
 /* ---------- 右键菜单 ---------- */
