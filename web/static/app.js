@@ -24,11 +24,21 @@ const CHART_COLORS = {
 const STANDARD_COLUMNS = [
     { key: 'code', label: '代码', align: 'center', width: '12%' },
     { key: 'name', label: '股票', align: 'left', width: '18%' },
-    { key: 'supertrend', label: 'ST', align: 'center', width: '10%' },
-    { key: 'vegas', label: 'Vegas', align: 'center', width: '10%' },
-    { key: 'bollingerbands', label: 'BB', align: 'center', width: '10%' },
-    { key: 'occross', label: 'OCC', align: 'center', width: '10%' },
-    { key: 'volumeprofile', label: 'VP', align: 'center', width: '10%' },
+    { key: 'supertrend', label: 'ST', align: 'center', width: '10%',
+        tip: 'SuperTrend：收盘价相对趋势线的偏离(%)\n'
+            + '>0 多头，越大越强' },
+    { key: 'vegas', label: 'Vegas', align: 'center', width: '10%',
+        tip: 'Vegas：收盘价相对 EMA144 的偏离(%)\n'
+            + '>0 在长期均线上方，越大越强' },
+    { key: 'bollingerbands', label: 'BB', align: 'center', width: '10%',
+        tip: '布林带开口率：(上轨-下轨)/中轨(%)\n'
+            + '越大越开口，≥10 视为趋势启动' },
+    { key: 'occross', label: 'OCC', align: 'center', width: '10%',
+        tip: 'OCC：开盘/收盘均线的交叉偏离(千分比)\n'
+            + '>0 收盘均线在上，越大越强' },
+    { key: 'volumeprofile', label: 'VP', align: 'center', width: '10%',
+        tip: 'VP：10日回归斜率占股价的千分比\n'
+            + '>0 向上，越大越陡' },
     { key: 'er', label: 'ER', align: 'center', width: '10%',
         tip: 'ER系数：+涨-跌\n'
             + '0-20 震荡\n'
